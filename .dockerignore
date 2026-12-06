@@ -1,0 +1,29 @@
+# Dépendances
+node_modules
+**/node_modules
+
+# Fichiers générés
+dist
+**/dist
+build
+**/build
+coverage
+
+# Git
+.git
+.gitignore
+
+# Variables d'environnement et secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE et système
+.idea
+.vscode
+.DS_Store
+Thumbs.db

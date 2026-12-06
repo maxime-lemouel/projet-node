@@ -1,0 +1,15 @@
+
+{
+  "name": "@carnet/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "rolldown -c",
+    "start": "node dist/index.mjs"
+  },
+  "dependencies": {
+    "@carnet/framework": "*"
+  }
+}

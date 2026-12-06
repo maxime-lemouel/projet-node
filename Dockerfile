@@ -1,31 +1,43 @@
+# Environnement de développement
 FROM node:26.13.1-alpine3.24 AS development
 
 USER node
-
 WORKDIR /home/node
 
+RUN mkdir node_modules
+
+
+# Compilation de l'application
 FROM node:26.13.1-alpine3.24 AS build
 
 USER node
-
 WORKDIR /home/node
 
+# Copier les manifestes nécessaires aux npm workspaces
+COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node apps/api/package.json ./apps/api/package.json
+COPY --chown=node:node packages/framework/package.json ./packages/framework/package.json
+
+# Installation reproductible des dépendances
+RUN npm ci
+
+# Copier les sources et compiler
 COPY --chown=node:node . .
+RUN npm run build
 
-RUN npm install && npm run build
 
+# Image finale de production
 FROM node:26.13.1-alpine3.24 AS production
 
-USER node
+ENV NODE_ENV=production
+ENV PORT=3000
 
+USER node
 WORKDIR /home/node
 
-COPY --chown=node:node --from=build /home/node/package.json /home/node/package.json
-COPY --chown=node:node --from=build /home/node/package-lock.json /home/node/package-lock.json
-COPY --chown=node:node --from=build /home/node/dist /home/node/dist
+# Bundle compilé et configuration ESM
+COPY --chown=node:node --from=build /home/node/apps/api/dist/index.mjs ./index.mjs
 
-RUN npm install --omit dev
+EXPOSE 3000
 
-CMD [ "npm", "start" ]
-
-EXPOSE 8000
+CMD ["node", "index.mjs"]

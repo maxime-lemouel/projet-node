@@ -1,13 +1,22 @@
 services:
-  node:
+  api:
     build:
+      context: .
       dockerfile: Dockerfile
       target: development
-    container_name: node
+    container_name: carnet-api
     restart: unless-stopped
+    init: true
     tty: true
     stdin_open: true
     ports:
-      - 8000:8000
+      - "3000:3000"
+    environment:
+      PORT: 3000
     volumes:
       - .:/home/node
+      - node_modules:/home/node/node_modules
+    command: sh -c "npm ci && npm run dev"
+
+volumes:
+  node_modules:
