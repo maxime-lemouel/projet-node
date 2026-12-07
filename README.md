@@ -124,3 +124,29 @@ curl -i -X POST http://localhost:3000/health
 ### 5. Arrêt propre
 
 `Ctrl+C` (signal SIGINT) ou `docker compose stop` (signal SIGTERM) déclenchent l'arrêt gracieux : le serveur n'accepte plus de connexions, les requêtes en cours se terminent (au maximum `shutdownTimeoutMs`, 8 secondes), puis le processus se termine.
+
+### Maj projet
+1. Vérifier le dépôt
+```bash
+git status
+```
+2. Récupérer les modifications
+```bash
+git pull --ff-only origin master
+```
+3. Reconstruire l'image
+```bash
+sudo docker compose -f compose.production.yaml build
+```
+4. Redéployer
+```bash
+sudo docker compose -f compose.production.yaml up -d --wait
+```
+5. Vérifier les conteneurs
+```bash
+sudo docker compose -f compose.production.yaml ps
+```
+6. Tester l'API
+```bash
+curl -i https://node.axiome-industries.duckdns.org/health
+```
