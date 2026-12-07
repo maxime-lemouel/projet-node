@@ -11,7 +11,8 @@
   "scripts": {
     "dev": "npm run dev --workspace=@carnet/api",
     "build": "npm run build --workspace=@carnet/api",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
