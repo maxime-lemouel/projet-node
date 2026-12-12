@@ -11,6 +11,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
+      TRUST_PROXY: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: ${POSTGRES_DB:?POSTGRES_DB is required}

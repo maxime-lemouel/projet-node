@@ -29,6 +29,8 @@ export interface KernelAddress {
 export interface KernelOptions {
     readonly config: unknown;
     readonly middleware?: readonly Middleware[];
+    /** En-têtes posés sur toutes les réponses (sécurité). */
+    readonly defaultHeaders?: Readonly<Record<string, string>>;
     readonly runChain: RunChain;
     readonly serialize: ControllerResponseSerializer;
     readonly onBoot?: () => Promise<void>;
@@ -517,6 +519,11 @@ export function createKernel(options: KernelOptions): Kernel {
         const selectedConfig = bootState.config;
         const globalMiddleware = options.middleware ?? [];
         const server = createServer((request, outgoing) => {
+            // Posés avant tout traitement : présents même sur les erreurs.
+            for (const [name, value] of Object.entries(options.defaultHeaders ?? {})) {
+                outgoing.setHeader(name, value);
+            }
+
             void handleRequest(
                 request,
                 outgoing,

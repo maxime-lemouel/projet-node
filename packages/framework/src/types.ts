@@ -1,3 +1,8 @@
+import type { CompressionOptions } from "./http/compression.js";
+import type { CorsOptions } from "./http/cors.js";
+import type { RateLimitOptions } from "./http/rate-limit.js";
+import type { SecurityOptions } from "./http/security.js";
+
 /**
  * Versions d'API acceptées par le framework.
  * Exemple : v1, v2, v10.
@@ -150,5 +155,13 @@ export interface FrameworkConfig {
 
     readonly routing: {
         readonly defaultVersion: ApiVersion;
+    };
+
+    /** Sections HTTP : une section absente désactive la fonctionnalité. */
+    readonly http?: {
+        readonly cors?: CorsOptions;
+        readonly security?: SecurityOptions;
+        readonly rateLimit?: RateLimitOptions;
+        readonly compression?: CompressionOptions;
     };
 }
