@@ -28,6 +28,7 @@ export const config = {
     },
     http: {
         cors: {
+            enabled: process.env["CORS_ENABLED"] !== "false",
             // Liste séparée par des virgules ; vide = aucune origine autorisée.
             origins: (corsOrigins ?? "")
                 .split(",")
@@ -40,7 +41,16 @@ export const config = {
             maxAgeSeconds: 600,
         },
         security: {
-            hstsMaxAgeSeconds: 15_552_000,
+            headers: {
+                "x-content-type-options": "nosniff",
+                "x-frame-options": "DENY",
+                "referrer-policy": "no-referrer",
+                "content-security-policy":
+                    "default-src 'none'; frame-ancestors 'none'",
+                "cross-origin-resource-policy": "same-origin",
+                "strict-transport-security":
+                    "max-age=15552000; includeSubDomains",
+            },
         },
         rateLimit: {
             limit: numberFromEnv("RATE_LIMIT_MAX", 100),
@@ -48,6 +58,10 @@ export const config = {
         },
         compression: {
             threshold: 1024,
+        },
+        logger: {
+            enabled: true,
+            format: process.env["LOG_FORMAT"] === "text" ? "text" : "json",
         },
     },
 } satisfies FrameworkConfig;

@@ -1,7 +1,9 @@
-import type { Middleware } from "../types.js";
+import type { Middleware, RequestContext } from "../types.js";
+import { errorResponse } from "./error-response.js";
 import { appendVary } from "./headers.js";
 
 export interface CorsOptions {
+    readonly enabled: boolean;
     /** Origines autorisées ; ["*"] autorise toutes les origines. */
     readonly origins: readonly string[];
     readonly methods: readonly string[];
@@ -12,6 +14,12 @@ export interface CorsOptions {
     readonly maxAgeSeconds: number;
 }
 
+/** Un navigateur envoie aussi Origin sur certaines requêtes de même origine. */
+function isSameOrigin(origin: string, context: RequestContext): boolean {
+    return URL.canParse(origin)
+        && new URL(origin).host === context.headers["host"];
+}
+
 export function cors(options: CorsOptions): Middleware {
     return async (context, next) => {
         const origin = context.headers["origin"];
@@ -19,6 +27,20 @@ export function cors(options: CorsOptions): Middleware {
         const allowed = origin !== undefined
             && (anyOrigin || options.origins.includes(origin));
         const headers: Record<string, string> = {};
+
+        // Refus explicite : la route n'est pas exécutée.
+        if (
+            origin !== undefined
+            && !allowed
+            && !isSameOrigin(origin, context)
+        ) {
+            return errorResponse(
+                403,
+                "CORS_ORIGIN_FORBIDDEN",
+                "Origin not allowed",
+                { vary: "Origin" },
+            );
+        }
 
         if (allowed) {
             headers["access-control-allow-origin"] = anyOrigin ? "*" : origin;

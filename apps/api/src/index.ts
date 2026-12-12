@@ -9,11 +9,14 @@ import {
 import { config } from "./config.js";
 import "./routes.js";
 
+const http = createHttpMiddleware(config);
+
 export const kernel = createKernel({
     config,
     runChain,
     serialize,
-    middleware: createHttpMiddleware(config),
+    middleware: http.middleware,
+    onShutdown: async () => http.dispose(),
     defaultHeaders: securityHeaders(config.http.security),
 });
 

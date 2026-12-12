@@ -10,7 +10,14 @@ export interface LogEntry {
     readonly durationMs: number;
 }
 
+/** Réglages lus depuis le fichier de configuration. */
+export interface LoggerConfig {
+    readonly enabled: boolean;
+    readonly format: "json" | "text";
+}
+
 export interface LoggerOptions {
+    readonly format?: LoggerConfig["format"];
     readonly write?: (entry: LogEntry) => void;
     readonly now?: () => number;
 }
@@ -24,9 +31,16 @@ function requestPath(context: RequestContext): string {
         : `${context.url.pathname}?${query}`;
 }
 
+function formatText(entry: LogEntry): string {
+    return `${entry.method} ${entry.url} ${entry.status} ${entry.durationMs}ms`
+        + ` ip=${entry.ip} route=${entry.route ?? "-"}`
+        + ` agent=${JSON.stringify(entry.userAgent)}`;
+}
+
 export function logger(options: LoggerOptions = {}): Middleware {
+    const format = options.format === "text" ? formatText : JSON.stringify;
     const write = options.write
-        ?? ((entry: LogEntry) => console.log(JSON.stringify(entry)));
+        ?? ((entry: LogEntry) => console.log(format(entry)));
     const now = options.now ?? (() => performance.now());
 
     return async (context, next) => {

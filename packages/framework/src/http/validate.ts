@@ -1,5 +1,8 @@
+import { validateHeaderName, validateHeaderValue } from "node:http";
+
 /**
- * Validation de la section http (cors, security, rateLimit, compression).
+ * Validation de la section http (cors, security, rateLimit,
+ * compression, logger).
  * Une section absente est acceptée (fonctionnalité désactivée).
  */
 export function validateHttpSections(
@@ -16,6 +19,11 @@ export function validateHttpSections(
     if (rateLimit !== undefined) {
         integer(rateLimit["limit"], "http.rateLimit.limit", 1);
         integer(rateLimit["windowMs"], "http.rateLimit.windowMs", 1);
+
+        // Au-delà, setTimeout expire immédiatement.
+        if ((rateLimit["windowMs"] as number) > 2_147_483_647) {
+            throw new TypeError("http.rateLimit.windowMs is too large");
+        }
     }
 
     const compression = section(config, "compression", "http.compression");
@@ -27,12 +35,24 @@ export function validateHttpSections(
     const security = section(config, "security", "http.security");
 
     if (security !== undefined) {
-        integer(security["hstsMaxAgeSeconds"], "http.security.hstsMaxAgeSeconds", 0);
+        headerMap(security["headers"], "http.security.headers");
+    }
+
+    const logger = section(config, "logger", "http.logger");
+
+    if (logger !== undefined) {
+        boolean(logger["enabled"], "http.logger.enabled");
+
+        if (logger["format"] !== "json" && logger["format"] !== "text") {
+            throw new TypeError("http.logger.format must be \"json\" or \"text\"");
+        }
     }
 
     const cors = section(config, "cors", "http.cors");
 
     if (cors !== undefined) {
+        boolean(cors["enabled"], "http.cors.enabled");
+
         for (const key of [
             "origins",
             "methods",
@@ -52,9 +72,7 @@ export function validateHttpSections(
             }
         }
 
-        if (typeof cors["credentials"] !== "boolean") {
-            throw new TypeError("http.cors.credentials must be a boolean");
-        }
+        boolean(cors["credentials"], "http.cors.credentials");
 
         if (cors["credentials"] && origins.includes("*")) {
             throw new TypeError(
@@ -93,6 +111,33 @@ function integer(value: unknown, name: string, minimum: number): void {
         throw new TypeError(
             `${name} must be an integer greater than or equal to ${minimum}`,
         );
+    }
+}
+
+function boolean(value: unknown, name: string): void {
+    if (typeof value !== "boolean") {
+        throw new TypeError(`${name} must be a boolean`);
+    }
+}
+
+/** Un en-tête invalide ferait échouer chaque réponse : on le refuse ici. */
+function headerMap(value: unknown, name: string): void {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new TypeError(`${name} must be an object`);
+    }
+
+    for (const [header, content] of Object.entries(value)) {
+        try {
+            validateHeaderName(header);
+
+            if (typeof content !== "string") {
+                throw new TypeError("not a string");
+            }
+
+            validateHeaderValue(header, content);
+        } catch {
+            throw new TypeError(`${name} contains an invalid header: "${header}"`);
+        }
     }
 }
 

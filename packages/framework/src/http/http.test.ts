@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { validateFrameworkConfig } from "../config.js";
 import { createKernel, type Kernel } from "../kernel.js";
@@ -28,6 +28,7 @@ const config: FrameworkConfig = {
     routing: { defaultVersion: "v1" },
     http: {
         cors: {
+            enabled: true,
             origins: ["https://app.example"],
             methods: ["GET", "POST"],
             allowedHeaders: ["content-type"],
@@ -111,21 +112,40 @@ describe("serialize", () => {
 });
 
 describe("rateLimit", () => {
-    it("applique une fenêtre glissante avec Retry-After", async () => {
-        let time = 0;
-        const limiter = rateLimit({ limit: 2, windowMs: 10_000 }, () => time);
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("glisse au rythme des événements d'expiration", async () => {
+        vi.useFakeTimers({
+            toFake: ["setTimeout", "clearTimeout", "performance"],
+        });
+        const limiter = rateLimit({ limit: 2, windowMs: 10_000 });
         const call = () => limiter(context, ok);
 
         expect((await call()).status).toBe(200);
-        time = 6_000;
+        vi.advanceTimersByTime(6_000);
         expect((await call()).status).toBe(200);
-        time = 7_000;
+        vi.advanceTimersByTime(1_000);
         const refused = await call();
         expect(refused.status).toBe(429);
         expect(refused.headers["retry-after"]).toBe("3");
-        time = 10_000;
+        vi.advanceTimersByTime(3_000);
         expect((await call()).status).toBe(200);
         expect((await call()).status).toBe(429);
+
+        vi.advanceTimersByTime(10_000);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("annule ses minuteries avec dispose", async () => {
+        vi.useFakeTimers();
+        const limiter = rateLimit({ limit: 2, windowMs: 10_000 });
+        await limiter(context, ok);
+
+        limiter.dispose();
+
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 
@@ -189,7 +209,7 @@ describe("avec le kernel", () => {
             config,
             runChain,
             serialize,
-            middleware: createHttpMiddleware(config),
+            middleware: createHttpMiddleware(config).middleware,
             defaultHeaders: securityHeaders(),
         });
         await kernel.boot();
@@ -210,6 +230,52 @@ describe("avec le kernel", () => {
             expect(response.headers.get("access-control-allow-origin"))
                 .toBe("https://app.example");
         }
+    });
+
+    it("refuse une origine non autorisée avec un 403", async () => {
+        const base = await start();
+        const response = await fetch(`${base}/v1/ok`, {
+            headers: { origin: "https://pirate.example" },
+        });
+
+        expect(response.status).toBe(403);
+        expect(response.headers.get("access-control-allow-origin")).toBeNull();
+    });
+
+    it("accepte une requête de même origine", async () => {
+        const base = await start();
+        const response = await fetch(`${base}/v1/ok`, {
+            headers: { origin: base },
+        });
+
+        expect(response.status).toBe(200);
+    });
+
+    it("exécute les middlewares global, groupes puis route", async () => {
+        const steps: string[] = [];
+        const step = (name: string): Middleware => async (ctx, next) => {
+            steps.push(name);
+            return next(ctx);
+        };
+
+        Route.group({ prefix: "/a", middleware: [step("externe")] }, () => {
+            Route.group({ prefix: "/b", middleware: [step("interne")] }, () => {
+                Route.get("/c", async () => ({ format: "json", data: 1 }))
+                    .middleware(step("route"));
+            });
+        });
+        kernel = createKernel({
+            config,
+            runChain,
+            serialize,
+            middleware: [step("global")],
+        });
+        await kernel.boot();
+        const address = await kernel.start();
+
+        await fetch(`http://127.0.0.1:${address.port}/v1/a/b/c`);
+
+        expect(steps).toEqual(["global", "externe", "interne", "route"]);
     });
 
     it("répond à la pré-vérification OPTIONS", async () => {

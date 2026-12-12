@@ -154,13 +154,16 @@ curl -i https://node.axiome-industries.duckdns.org/health
 ## Réponses, middlewares et sécurité
 
 - `runChain` exécute les middlewares en oignon puis la fin de chaîne ; `serialize` produit du JSON, `createSerializer` permet d'ajouter des formats.
-- `createHttpMiddleware(config)` assemble, dans l'ordre : logger, CORS, compression, gestion des erreurs, rate limit.
+- `createHttpMiddleware(config)` assemble, dans l'ordre : logger, gestion des erreurs, CORS, compression, gestion des erreurs, rate limit.
 - Les en-têtes de sécurité sont passés au kernel (`defaultHeaders`) pour couvrir toutes les réponses.
 - Les réglages sont dans la section `http` de `apps/api/src/config.ts`, validée au démarrage.
+- Une origine non autorisée reçoit un 403.
 - Limites : le compteur du rate limit est en mémoire (un seul conteneur) et les réponses en flux ne sont pas compressées.
 
 | Variable d'environnement | Rôle | Valeur si absente ou vide |
 |---|---|---|
+| `CORS_ENABLED` | `false` désactive le CORS | activé |
+| `LOG_FORMAT` | `json` ou `text` | `json` |
 | `CORS_ORIGINS` | Origines autorisées, séparées par des virgules | aucune |
 | `RATE_LIMIT_MAX` | Requêtes par fenêtre et par IP | `100` |
 | `RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre glissante (ms) | `60000` |

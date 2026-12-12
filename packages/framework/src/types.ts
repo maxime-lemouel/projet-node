@@ -1,5 +1,6 @@
 import type { CompressionOptions } from "./http/compression.js";
 import type { CorsOptions } from "./http/cors.js";
+import type { LoggerConfig } from "./http/logger.js";
 import type { RateLimitOptions } from "./http/rate-limit.js";
 import type { SecurityOptions } from "./http/security.js";
 
@@ -163,5 +164,6 @@ export interface FrameworkConfig {
         readonly security?: SecurityOptions;
         readonly rateLimit?: RateLimitOptions;
         readonly compression?: CompressionOptions;
+        readonly logger?: LoggerConfig;
     };
 }
