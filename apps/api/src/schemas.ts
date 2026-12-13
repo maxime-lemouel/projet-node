@@ -9,6 +9,11 @@ const passwordSchema = v.string()
         "must not exceed 72 UTF-8 bytes",
         "max_bytes",
     );
+const loginPasswordSchema = v.string().nonEmpty().refine(
+    (password) => Buffer.byteLength(password, "utf8") <= 72,
+    "must not exceed 72 UTF-8 bytes",
+    "max_bytes",
+);
 
 const dateSchema = v.string()
     .pattern(/^\d{4}-\d{2}-\d{2}$/, "must use YYYY-MM-DD format")
@@ -19,6 +24,17 @@ const dateSchema = v.string()
             && date.toISOString().slice(0, 10) === value;
     }, "must be a real calendar date", "date");
 
+const visibilities: readonly ("private" | "public")[] = [
+    "private",
+    "public",
+];
+const journeySortFields: readonly (
+    "createdAt" | "title" | "stageCount" | "commentCount"
+)[] = ["createdAt", "title", "stageCount", "commentCount"];
+const sortDirections: readonly ("asc" | "desc")[] = ["asc", "desc"];
+const tagsSchema = v.array(v.string().trim().min(1).max(40))
+    .refine((tags) => tags.length <= 20, "must contain at most 20 tags");
+
 export const registerAccountSchema = v.object({
     email: v.string().trim().email().max(254),
     displayName: v.string().trim().min(1).max(100),
@@ -27,7 +43,7 @@ export const registerAccountSchema = v.object({
 
 export const loginSchema = v.object({
     email: v.string().trim().email().max(254),
-    password: v.string().nonEmpty(),
+    password: loginPasswordSchema,
 });
 
 export const updateProfileSchema = v.object({
@@ -36,14 +52,16 @@ export const updateProfileSchema = v.object({
 
 export const createJourneySchema = v.object({
     title: v.string().trim().min(1).max(160),
-    description: v.string().trim().max(5000).nullable().optional(),
-    visibility: v.list(["private", "public"] as const).default("private"),
+    summary: v.string().trim().max(5000).nullable().optional(),
+    tags: tagsSchema.default(() => []),
+    visibility: v.list(visibilities).default("private"),
 });
 
 export const updateJourneySchema = v.object({
     title: v.string().trim().min(1).max(160).optional(),
-    description: v.string().trim().max(5000).nullable().optional(),
-    visibility: v.list(["private", "public"] as const).optional(),
+    summary: v.string().trim().max(5000).nullable().optional(),
+    tags: tagsSchema.optional(),
+    visibility: v.list(visibilities).optional(),
 });
 
 export const createStageSchema = v.object({
@@ -72,14 +90,23 @@ export const updateCommentSchema = v.object({
 
 export const pageQuerySchema = v.object({
     page: v.number().coerce().int().min(1).default(1),
-    perPage: v.number().coerce().int().min(1).max(100).default(20),
+    perPage: v.number().coerce().int().min(1).default(20),
     search: v.string().trim().min(1).max(100).optional(),
-    visibility: v.list(["private", "public"] as const).optional(),
-    sort: v.list(["createdAt", "updatedAt", "title"] as const)
-        .default("createdAt"),
+    authorId: v.string().uuid().optional(),
+    visibility: v.list(visibilities).optional(),
+    sort: v.list(journeySortFields).default("createdAt"),
+    direction: v.list(sortDirections).default("desc"),
 });
 
 export const paginationQuerySchema = v.object({
     page: v.number().coerce().int().min(1).default(1),
-    perPage: v.number().coerce().int().min(1).max(100).default(20),
+    perPage: v.number().coerce().int().min(1).default(20),
+});
+
+export const storedFileSchema = v.object({
+    name: v.string().pattern(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,10}$/,
+    ),
+    type: v.string().nonEmpty(),
+    size: v.number().int().min(1),
 });

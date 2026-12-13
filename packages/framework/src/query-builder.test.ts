@@ -185,8 +185,13 @@ describe("where", () => {
         expect(() => table("users").qb.where("a", undefined).toSQL()).toThrow(
             "undefined",
         );
-        expect(() => table("users").qb
-            .where("a", "; DROP" as never, 1).toSQL()).toThrow(
+        const operatorBuilder = table("users").qb;
+
+        expect(() => Reflect.apply(
+            operatorBuilder.where,
+            operatorBuilder,
+            ["a", "; DROP", 1],
+        ).toSQL()).toThrow(
             "Unsupported operator",
         );
         expect(() => table("users").qb.where("a b", 1).toSQL()).toThrow(
@@ -221,7 +226,9 @@ describe("joins", () => {
     it("rejects injected join clauses", () => {
         expect(() => table("users").qb.join("posts", "a = b OR 1", "=", "c"))
             .toThrow("Invalid SQL identifier");
-        expect(() => table("users").qb.join("posts", "a", "OR" as never, "c"))
+        const qb = table("users").qb;
+
+        expect(() => Reflect.apply(qb.join, qb, ["posts", "a", "OR", "c"]))
             .toThrow("Unsupported operator");
     });
 });
@@ -243,9 +250,10 @@ describe("order, limit, offset", () => {
     });
 
     it("rejects invalid directions, limits and offsets", () => {
-        expect(() => table("u").qb.orderBy("a", "up" as never)).toThrow(
-            "sort direction",
-        );
+        const qb = table("u").qb;
+
+        expect(() => Reflect.apply(qb.orderBy, qb, ["a", "up"]))
+            .toThrow("sort direction");
         expect(() => table("u").qb.orderBy("a; --")).toThrow(
             "Invalid SQL identifier",
         );
@@ -285,9 +293,10 @@ describe("aggregates", () => {
     });
 
     it("rejects unknown functions and sum(*)", () => {
-        expect(() => table("t").qb.aggregate("drop" as never, "a")).toThrow(
-            "Unsupported aggregate",
-        );
+        const qb = table("t").qb;
+
+        expect(() => Reflect.apply(qb.aggregate, qb, ["drop", "a"]))
+            .toThrow("Unsupported aggregate");
         expect(() => table("t").qb.aggregate("sum", "*")).toThrow("sum(*)");
         expect(() => table("t").qb.aggregate("count", "a", "x y")).toThrow(
             "Invalid SQL identifier",

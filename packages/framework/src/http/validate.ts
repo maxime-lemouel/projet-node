@@ -21,7 +21,9 @@ export function validateHttpSections(
         integer(rateLimit["windowMs"], "http.rateLimit.windowMs", 1);
 
         // Au-delà, setTimeout expire immédiatement.
-        if ((rateLimit["windowMs"] as number) > 2_147_483_647) {
+        const windowMs = rateLimit["windowMs"];
+
+        if (typeof windowMs === "number" && windowMs > 2_147_483_647) {
             throw new TypeError("http.rateLimit.windowMs is too large");
         }
     }
@@ -53,16 +55,18 @@ export function validateHttpSections(
     if (cors !== undefined) {
         boolean(cors["enabled"], "http.cors.enabled");
 
+        const origins = stringList(
+            cors["origins"],
+            "http.cors.origins",
+        );
+
         for (const key of [
-            "origins",
             "methods",
             "allowedHeaders",
             "exposedHeaders",
         ]) {
             stringList(cors[key], `http.cors.${key}`);
         }
-
-        const origins = cors["origins"] as readonly string[];
 
         for (const origin of origins) {
             if (origin !== "*" && !isOrigin(origin)) {
@@ -95,11 +99,17 @@ function section(
         return undefined;
     }
 
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    if (!isRecord(value)) {
         throw new TypeError(`${name} must be an object`);
     }
 
-    return value as Record<string, unknown>;
+    return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object"
+        && value !== null
+        && !Array.isArray(value);
 }
 
 function integer(value: unknown, name: string, minimum: number): void {
@@ -141,13 +151,15 @@ function headerMap(value: unknown, name: string): void {
     }
 }
 
-function stringList(value: unknown, name: string): void {
+function stringList(value: unknown, name: string): readonly string[] {
     if (
         !Array.isArray(value)
         || !value.every((item) => typeof item === "string" && item !== "")
     ) {
         throw new TypeError(`${name} must be an array of non-empty strings`);
     }
+
+    return value;
 }
 
 /** Une origine est un schéma + hôte (+ port), sans chemin ni "/" final. */

@@ -1,5 +1,4 @@
 import {
-    Route,
     Router,
     getAuth,
     validationErrorControllerResponse,
@@ -9,11 +8,13 @@ import {
 } from "@carnet/framework";
 import type {
     ControllerResponse,
+    Infer,
     RequestContext,
     ValidationIssue,
+    ValidationResult,
 } from "@carnet/framework";
 
-import type { AuthService } from "@carnet/framework";
+import type { AuthService, Uploads } from "@carnet/framework";
 
 import {
     createCommentSchema,
@@ -23,22 +24,46 @@ import {
     pageQuerySchema,
     paginationQuerySchema,
     registerAccountSchema,
+    storedFileSchema,
     updateCommentSchema,
     updateJourneySchema,
     updateProfileSchema,
     updateStageSchema,
 } from "./schemas.js";
-import type { ApiStore, Journey } from "./store.js";
+import type {
+    Account,
+    ApiStore,
+    Journey,
+} from "./store.js";
 
 interface RouteDependencies {
     readonly auth: AuthService;
     readonly store: ApiStore;
+    readonly uploads: Uploads;
 }
 
-function json(
-    data: unknown,
-    status = 200,
-): ControllerResponse {
+const API_VERSIONS: readonly ("v1" | "v2")[] = ["v1", "v2"];
+
+type PageQuery = Infer<typeof pageQuerySchema>;
+type PaginationQuery = Infer<typeof paginationQuerySchema>;
+
+function clampPerPage<T extends { readonly perPage: number }>(
+    parsed: ValidationResult<T>,
+): ValidationResult<T> {
+    if (!parsed.success) {
+        return parsed;
+    }
+
+    return {
+        success: true,
+        data: {
+            ...parsed.data,
+            perPage: Math.min(parsed.data.perPage, 100),
+        },
+    };
+}
+
+function json(data: unknown, status = 200): ControllerResponse {
     return { format: "json", status, data };
 }
 
@@ -81,6 +106,61 @@ function versioned(
     }, status);
 }
 
+function fileUrl(fileName: string | null): string | null {
+    return fileName === null
+        ? null
+        : `/files/${encodeURIComponent(fileName)}`;
+}
+
+function accountView(account: Account) {
+    return {
+        id: account.id,
+        email: account.email,
+        displayName: account.displayName,
+        role: account.role,
+        createdAt: account.createdAt,
+        avatarUrl: fileUrl(account.avatarFileName),
+    };
+}
+
+function authorView(author: Journey["author"]) {
+    return {
+        id: author.id,
+        displayName: author.displayName,
+        avatarUrl: fileUrl(author.avatarFileName),
+    };
+}
+
+function journeyV1(journey: Journey) {
+    return {
+        id: journey.id,
+        title: journey.title,
+        summary: journey.summary,
+        createdAt: journey.createdAt,
+        stageCount: journey.stageCount,
+    };
+}
+
+function journeyV2(journey: Journey) {
+    return {
+        ...journeyV1(journey),
+        author: authorView(journey.author),
+        coverUrl: fileUrl(journey.coverFileName),
+        tags: journey.tags,
+        updatedAt: journey.updatedAt,
+        commentCount: journey.commentCount,
+        visibility: journey.visibility,
+    };
+}
+
+function stageView(stage: JourneyStage) {
+    return {
+        ...stage,
+        photoUrl: fileUrl(stage.photoFileName),
+        author: authorView(stage.author),
+    };
+}
+
 function uuidParam(
     context: RequestContext,
     name: string,
@@ -94,10 +174,7 @@ function accountId(context: RequestContext): string | undefined {
     return getAuth(context)?.sub;
 }
 
-function canReadJourney(
-    journey: Journey,
-    userId: string,
-): boolean {
+function canReadJourney(journey: Journey, userId: string): boolean {
     return journey.ownerId === userId || journey.visibility === "public";
 }
 
@@ -108,12 +185,71 @@ function isUniqueViolation(error: unknown): boolean {
         && error.code === "23505";
 }
 
-function pageQuery(context: RequestContext) {
-    return validateQuery(pageQuerySchema, context.query);
+function parsePageQuery(
+    context: RequestContext,
+): ValidationResult<PageQuery> {
+    return clampPerPage(validateQuery(pageQuerySchema, context.query));
 }
 
-function paginationQuery(context: RequestContext) {
-    return validateQuery(paginationQuerySchema, context.query);
+function parsePaginationQuery(
+    context: RequestContext,
+): ValidationResult<PaginationQuery> {
+    return clampPerPage(
+        validateQuery(paginationQuerySchema, context.query),
+    );
+}
+
+async function saveUpload(
+    context: RequestContext,
+    uploads: Uploads,
+): Promise<
+    | { readonly success: true; readonly name: string }
+    | { readonly success: false; readonly response: ControllerResponse }
+> {
+    const response = await uploads.save(context);
+
+    if (response.status !== 201) {
+        return { success: false, response };
+    }
+
+    const parsed = storedFileSchema.validate(response.data);
+
+    if (!parsed.success) {
+        throw new Error("Upload service returned invalid file metadata");
+    }
+
+    return { success: true, name: parsed.data.name };
+}
+
+export function registerApplicationRoutes(
+    router: Router,
+    dependencies: RouteDependencies,
+): void {
+    const { auth, store, uploads } = dependencies;
+
+    router.get("/health", async () =>
+        json({ status: "ok" })
+    ).name("health").unversioned();
+
+    router.get("/metrics", async () =>
+        json(await store.getMetrics())
+    ).name("metrics").unversioned();
+
+    router.get(
+        "/files/{name}",
+        async () => failure(404, "NOT_FOUND", "File not found"),
+    ).middleware(uploads.serve).name("files.serve").unversioned();
+    router.head(
+        "/files/{name}",
+        async () => failure(404, "NOT_FOUND", "File not found"),
+    ).middleware(uploads.serve).name("files.head").unversioned();
+
+    for (const version of API_VERSIONS) {
+        router.group({ version, namePrefix: `${version}.` }, () => {
+            registerAuthRoutes(router, dependencies);
+            registerAuthenticatedRoutes(router, dependencies);
+        });
+    }
 }
 
 function registerAuthRoutes(
@@ -124,11 +260,15 @@ function registerAuthRoutes(
 
     router.post(
         "/auth/register",
-        withValidatedBody(registerAccountSchema, async (_context, input) => {
+        withValidatedBody(registerAccountSchema, async (context, input) => {
             const email = input.email.toLowerCase();
 
             if (await store.findAccountByEmail(email) !== undefined) {
-                return failure(409, "EMAIL_IN_USE", "Email is already registered");
+                return failure(
+                    409,
+                    "ACCOUNT_CONFLICT",
+                    "Unable to register account",
+                );
             }
 
             const passwordHash = await auth.hashPassword(input.password);
@@ -141,16 +281,16 @@ function registerAuthRoutes(
                 });
 
                 return versioned(
-                    _context,
-                    { account: store.toPublicAccount(account) },
+                    context,
+                    { account: accountView(store.toPublicAccount(account)) },
                     201,
                 );
             } catch (error) {
                 if (isUniqueViolation(error)) {
                     return failure(
                         409,
-                        "EMAIL_IN_USE",
-                        "Email is already registered",
+                        "ACCOUNT_CONFLICT",
+                        "Unable to register account",
                     );
                 }
 
@@ -166,11 +306,21 @@ function registerAuthRoutes(
                 input.email.toLowerCase(),
             );
 
-            if (
-                account === undefined
-                || !await auth.verifyPassword(input.password, account.passwordHash)
-            ) {
-                return failure(401, "INVALID_CREDENTIALS", "Invalid email or password");
+            if (account === undefined) {
+                await auth.hashPassword(input.password);
+                return failure(
+                    401,
+                    "INVALID_CREDENTIALS",
+                    "Invalid email or password",
+                );
+            }
+
+            if (!await auth.verifyPassword(input.password, account.passwordHash)) {
+                return failure(
+                    401,
+                    "INVALID_CREDENTIALS",
+                    "Invalid email or password",
+                );
             }
 
             const token = auth.signToken({
@@ -189,9 +339,8 @@ function registerAuthRoutes(
 function registerAuthenticatedRoutes(
     router: Router,
     dependencies: RouteDependencies,
-    version: "v1" | "v2",
 ): void {
-    const { auth, store } = dependencies;
+    const { auth, store, uploads } = dependencies;
 
     router.group({ middleware: [auth.authenticate] }, () => {
         router.get(
@@ -207,7 +356,7 @@ function registerAuthenticatedRoutes(
 
                 return account === undefined
                     ? failure(404, "NOT_FOUND", "Account not found")
-                    : versioned(context, { account });
+                    : versioned(context, { account: accountView(account) });
             },
         ).name("auth.me");
 
@@ -219,7 +368,6 @@ function registerAuthenticatedRoutes(
                 if (id === undefined) {
                     return failure(401, "UNAUTHORIZED", "Authentication required");
                 }
-
                 if (input.displayName === undefined) {
                     return validationFailure(
                         "displayName",
@@ -232,9 +380,32 @@ function registerAuthenticatedRoutes(
 
                 return account === undefined
                     ? failure(404, "NOT_FOUND", "Account not found")
-                    : versioned(context, { account });
+                    : versioned(context, { account: accountView(account) });
             }),
         ).name("auth.update");
+
+        router.post(
+            "/auth/me/avatar",
+            async (context) => {
+                const id = accountId(context);
+
+                if (id === undefined) {
+                    return failure(401, "UNAUTHORIZED", "Authentication required");
+                }
+
+                const saved = await saveUpload(context, uploads);
+
+                if (!saved.success) {
+                    return saved.response;
+                }
+
+                const account = await store.updateAccountAvatar(id, saved.name);
+
+                return account === undefined
+                    ? failure(404, "NOT_FOUND", "Account not found")
+                    : versioned(context, { account: accountView(account) });
+            },
+        ).name("auth.avatar");
 
         router.get(
             "/journeys",
@@ -245,15 +416,18 @@ function registerAuthenticatedRoutes(
                     return failure(401, "UNAUTHORIZED", "Authentication required");
                 }
 
-                const parsed = pageQuery(context);
+                const parsed = parsePageQuery(context);
 
                 if (!parsed.success) {
                     return validationErrorControllerResponse(parsed.issues);
                 }
 
                 const page = await store.listJourneys(userId, parsed.data);
+                const items = context.version === "v1"
+                    ? page.data.map(journeyV1)
+                    : page.data.map(journeyV2);
 
-                return versioned(context, page.data, 200, page.meta);
+                return versioned(context, items, 200, page.meta);
             },
         ).name("journeys.index");
 
@@ -269,11 +443,18 @@ function registerAuthenticatedRoutes(
                 const journey = await store.createJourney({
                     ownerId: userId,
                     title: input.title,
-                    description: input.description ?? null,
+                    summary: input.summary ?? null,
+                    tags: input.tags,
                     visibility: input.visibility,
                 });
 
-                return versioned(context, journey, 201);
+                return versioned(
+                    context,
+                    context.version === "v1"
+                        ? journeyV1(journey)
+                        : journeyV2(journey),
+                    201,
+                );
             }),
         ).name("journeys.create");
 
@@ -292,9 +473,24 @@ function registerAuthenticatedRoutes(
 
                 const journey = await store.findJourney(id);
 
-                return journey === undefined || !canReadJourney(journey, userId)
-                    ? failure(404, "NOT_FOUND", "Journey not found")
-                    : versioned(context, journey);
+                if (journey === undefined || !canReadJourney(journey, userId)) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
+                }
+
+                if (context.version === "v1") {
+                    return versioned(context, journeyV1(journey));
+                }
+
+                const [stages, comments] = await Promise.all([
+                    store.getJourneyStages(id),
+                    store.getJourneyComments(id),
+                ]);
+
+                return versioned(context, {
+                    ...journeyV2(journey),
+                    stages: stages.map(stageView),
+                    comments,
+                });
             },
         ).name("journeys.show");
 
@@ -328,9 +524,49 @@ function registerAuthenticatedRoutes(
 
                 return updated === undefined
                     ? failure(404, "NOT_FOUND", "Journey not found")
-                    : versioned(context, updated);
+                    : versioned(
+                        context,
+                        context.version === "v1"
+                            ? journeyV1(updated)
+                            : journeyV2(updated),
+                    );
             }),
         ).name("journeys.update");
+
+        router.post(
+            "/journeys/{journeyId}/cover",
+            async (context) => {
+                const userId = accountId(context);
+                const id = uuidParam(context, "journeyId");
+
+                if (userId === undefined) {
+                    return failure(401, "UNAUTHORIZED", "Authentication required");
+                }
+                if (id === undefined) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
+                }
+
+                const journey = await store.findJourney(id);
+
+                if (journey === undefined || journey.ownerId !== userId) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
+                }
+
+                const saved = await saveUpload(context, uploads);
+
+                if (!saved.success) {
+                    return saved.response;
+                }
+
+                const updated = await store.updateJourneyCover(id, saved.name);
+
+                return updated === undefined
+                    ? failure(404, "NOT_FOUND", "Journey not found")
+                    : versioned(context, {
+                        coverUrl: fileUrl(updated.coverFileName),
+                    });
+            },
+        ).name("journeys.cover");
 
         router.delete(
             "/journeys/{journeyId}",
@@ -359,47 +595,6 @@ function registerAuthenticatedRoutes(
             },
         ).name("journeys.delete");
 
-        if (version === "v2") {
-            router.get(
-                "/journeys/{journeyId}/summary",
-                async (context) => {
-                    const userId = accountId(context);
-                    const id = uuidParam(context, "journeyId");
-
-                    if (userId === undefined) {
-                        return failure(
-                            401,
-                            "UNAUTHORIZED",
-                            "Authentication required",
-                        );
-                    }
-                    if (id === undefined) {
-                        return failure(404, "NOT_FOUND", "Journey not found");
-                    }
-
-                    const journey = await store.findJourney(id);
-
-                    if (
-                        journey === undefined
-                        || !canReadJourney(journey, userId)
-                    ) {
-                        return failure(404, "NOT_FOUND", "Journey not found");
-                    }
-
-                    const [stageCount, commentCount] = await Promise.all([
-                        store.countStages(id),
-                        store.countJourneyComments(id),
-                    ]);
-
-                    return versioned(context, {
-                        journey,
-                        stageCount,
-                        commentCount,
-                    });
-                },
-            ).name("journeys.summary");
-        }
-
         router.get(
             "/journeys/{journeyId}/stages",
             async (context) => {
@@ -415,14 +610,11 @@ function registerAuthenticatedRoutes(
 
                 const journey = await store.findJourney(journeyId);
 
-                if (
-                    journey === undefined
-                    || !canReadJourney(journey, userId)
-                ) {
+                if (journey === undefined || !canReadJourney(journey, userId)) {
                     return failure(404, "NOT_FOUND", "Journey not found");
                 }
 
-                const parsed = paginationQuery(context);
+                const parsed = parsePaginationQuery(context);
 
                 if (!parsed.success) {
                     return validationErrorControllerResponse(parsed.issues);
@@ -430,7 +622,12 @@ function registerAuthenticatedRoutes(
 
                 const page = await store.listStages(journeyId, parsed.data);
 
-                return versioned(context, page.data, 200, page.meta);
+                return versioned(
+                    context,
+                    page.data.map(stageView),
+                    200,
+                    page.meta,
+                );
             },
         ).name("stages.index");
 
@@ -465,7 +662,7 @@ function registerAuthenticatedRoutes(
                             : { position: input.position }),
                     });
 
-                    return versioned(context, stage, 201);
+                    return versioned(context, stageView(stage), 201);
                 } catch (error) {
                     if (isUniqueViolation(error)) {
                         return failure(
@@ -508,7 +705,7 @@ function registerAuthenticatedRoutes(
                     return failure(404, "NOT_FOUND", "Stage not found");
                 }
 
-                return versioned(context, stage);
+                return versioned(context, stageView(stage));
             },
         ).name("stages.show");
 
@@ -527,10 +724,10 @@ function registerAuthenticatedRoutes(
                     return failure(404, "NOT_FOUND", "Stage not found");
                 }
                 if (Object.values(input).every((value) => value === undefined)) {
-                    return failure(
-                        422,
-                        "VALIDATION_ERROR",
-                        "At least one stage field is required",
+                    return validationFailure(
+                        "",
+                        "required",
+                        "at least one stage field must be provided",
                     );
                 }
 
@@ -549,7 +746,7 @@ function registerAuthenticatedRoutes(
 
                     return stage === undefined
                         ? failure(404, "NOT_FOUND", "Stage not found")
-                        : versioned(context, stage);
+                        : versioned(context, stageView(stage));
                 } catch (error) {
                     if (isUniqueViolation(error)) {
                         return failure(
@@ -563,6 +760,53 @@ function registerAuthenticatedRoutes(
                 }
             }),
         ).name("stages.update");
+
+        router.post(
+            "/journeys/{journeyId}/stages/{stageId}/photo",
+            async (context) => {
+                const userId = accountId(context);
+                const journeyId = uuidParam(context, "journeyId");
+                const stageId = uuidParam(context, "stageId");
+
+                if (
+                    userId === undefined
+                    || journeyId === undefined
+                    || stageId === undefined
+                ) {
+                    return failure(404, "NOT_FOUND", "Stage not found");
+                }
+
+                const journey = await store.findJourney(journeyId);
+
+                if (journey === undefined || journey.ownerId !== userId) {
+                    return failure(404, "NOT_FOUND", "Stage not found");
+                }
+
+                const existingStage = await store.findStage(journeyId, stageId);
+
+                if (existingStage === undefined) {
+                    return failure(404, "NOT_FOUND", "Stage not found");
+                }
+
+                const saved = await saveUpload(context, uploads);
+
+                if (!saved.success) {
+                    return saved.response;
+                }
+
+                const stage = await store.updateStagePhoto(
+                    journeyId,
+                    stageId,
+                    saved.name,
+                );
+
+                return stage === undefined
+                    ? failure(404, "NOT_FOUND", "Stage not found")
+                    : versioned(context, {
+                        photoUrl: fileUrl(stage.photoFileName),
+                    });
+            },
+        ).name("stages.photo");
 
         router.delete(
             "/journeys/{journeyId}/stages/{stageId}",
@@ -594,73 +838,57 @@ function registerAuthenticatedRoutes(
         ).name("stages.delete");
 
         router.get(
-            "/journeys/{journeyId}/stages/{stageId}/comments",
+            "/journeys/{journeyId}/comments",
             async (context) => {
                 const userId = accountId(context);
                 const journeyId = uuidParam(context, "journeyId");
-                const stageId = uuidParam(context, "stageId");
 
-                if (
-                    userId === undefined
-                    || journeyId === undefined
-                    || stageId === undefined
-                ) {
-                    return failure(404, "NOT_FOUND", "Stage not found");
+                if (userId === undefined) {
+                    return failure(401, "UNAUTHORIZED", "Authentication required");
+                }
+                if (journeyId === undefined) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
                 }
 
-                const [journey, stage] = await Promise.all([
-                    store.findJourney(journeyId),
-                    store.findStage(journeyId, stageId),
-                ]);
+                const journey = await store.findJourney(journeyId);
 
-                if (
-                    journey === undefined
-                    || !canReadJourney(journey, userId)
-                    || stage === undefined
-                ) {
-                    return failure(404, "NOT_FOUND", "Stage not found");
+                if (journey === undefined || !canReadJourney(journey, userId)) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
                 }
 
-                const parsed = paginationQuery(context);
+                const parsed = parsePaginationQuery(context);
 
                 if (!parsed.success) {
                     return validationErrorControllerResponse(parsed.issues);
                 }
 
-                const page = await store.listComments(stageId, parsed.data);
+                const page = await store.listComments(journeyId, parsed.data);
 
                 return versioned(context, page.data, 200, page.meta);
             },
         ).name("comments.index");
 
         router.post(
-            "/journeys/{journeyId}/stages/{stageId}/comments",
+            "/journeys/{journeyId}/comments",
             withValidatedBody(createCommentSchema, async (context, input) => {
                 const userId = accountId(context);
                 const journeyId = uuidParam(context, "journeyId");
-                const stageId = uuidParam(context, "stageId");
 
-                if (
-                    userId === undefined
-                    || journeyId === undefined
-                    || stageId === undefined
-                ) {
-                    return failure(404, "NOT_FOUND", "Stage not found");
+                if (userId === undefined) {
+                    return failure(401, "UNAUTHORIZED", "Authentication required");
+                }
+                if (journeyId === undefined) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
                 }
 
                 const journey = await store.findJourney(journeyId);
-                const stage = await store.findStage(journeyId, stageId);
 
-                if (
-                    journey === undefined
-                    || !canReadJourney(journey, userId)
-                    || stage === undefined
-                ) {
-                    return failure(404, "NOT_FOUND", "Stage not found");
+                if (journey === undefined || !canReadJourney(journey, userId)) {
+                    return failure(404, "NOT_FOUND", "Journey not found");
                 }
 
                 const comment = await store.createComment({
-                    stageId,
+                    journeyId,
                     authorId: userId,
                     body: input.body,
                 });
@@ -729,19 +957,7 @@ function registerAuthenticatedRoutes(
     });
 }
 
-export function registerApplicationRoutes(
-    router: Router,
-    dependencies: RouteDependencies,
-): void {
-    router.get("/health", async () =>
-        json({ status: "ok" })
-    ).name("health").unversioned();
-
-    for (const version of ["v1", "v2"] as const) {
-        router.group({ version, namePrefix: `${version}.` }, () => {
-            registerAuthRoutes(router, dependencies);
-            registerAuthenticatedRoutes(router, dependencies, version);
-        });
-    }
-}
+type JourneyStage = Awaited<
+    ReturnType<ApiStore["getJourneyStages"]>
+>[number];
 

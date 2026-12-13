@@ -24,6 +24,7 @@ const ENCODERS = {
 };
 
 type Encoding = keyof typeof ENCODERS;
+const ENCODINGS: readonly Encoding[] = ["br", "gzip", "deflate"];
 
 const COMPRESSIBLE = /^(text\/|application\/(json|javascript|xml)|image\/svg\+xml|[^;]+\+(json|xml))/i;
 
@@ -47,7 +48,7 @@ export function selectEncoding(
     let selected: Encoding | undefined;
     let best = 0;
 
-    for (const encoding of Object.keys(ENCODERS) as Encoding[]) {
+    for (const encoding of ENCODINGS) {
         const weight = weights.get(encoding) ?? weights.get("*") ?? 0;
 
         if (weight > best) {

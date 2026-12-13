@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
-import { errorResponse } from "./error-response.js";
+import { errorResponse } from "./http/error-response.js";
 import type {
     AuthConfig,
     AuthPrincipal,
@@ -137,13 +137,7 @@ export function createAuth(config: AuthConfig): AuthService {
             return unauthorized("Authentication required", false);
         }
 
-        const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
-
-        if (match === null) {
-            return unauthorized("Invalid authorization header", true);
-        }
-
-        const token = match[1];
+        const token = /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1];
 
         if (token === undefined) {
             return unauthorized("Invalid authorization header", true);

@@ -244,7 +244,7 @@ describe("object", () => {
     });
 
     it("never reads inherited properties", () => {
-        const input = Object.create({ name: "inherited" }) as object;
+        const input: unknown = Object.create({ name: "inherited" });
 
         expect(v.object({ name: v.string() }).validate(input).success).toBe(
             false,
@@ -258,7 +258,7 @@ describe("object", () => {
         const result = v.object({ a: v.string() }).validate(payload);
 
         expect(result).toEqual({ success: true, data: { a: "x" } });
-        expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+        expect(Object.hasOwn({}, "polluted")).toBe(false);
     });
 
     it("omits optional keys that are absent and keeps null for nullable", () => {
@@ -342,9 +342,27 @@ describe("422 response", () => {
         }
 
         const response = validationErrorResponse(result.issues);
-        const body = JSON.parse(
-            Buffer.from(response.body as Uint8Array).toString("utf8"),
-        ) as { error: { code: string; message: string; details: unknown[] } };
+        if (!(response.body instanceof Uint8Array)) {
+            throw new Error("Expected a JSON response body");
+        }
+
+        const body: unknown = JSON.parse(
+            Buffer.from(response.body).toString("utf8"),
+        );
+
+        if (
+            typeof body !== "object"
+            || body === null
+            || !("error" in body)
+            || typeof body.error !== "object"
+            || body.error === null
+            || !("code" in body.error)
+            || typeof body.error.code !== "string"
+            || !("details" in body.error)
+            || !Array.isArray(body.error.details)
+        ) {
+            throw new Error("Expected a standard validation error");
+        }
 
         expect(response.status).toBe(422);
         expect(response.headers["content-type"]).toContain("application/json");

@@ -52,9 +52,34 @@ async function run(
 function bodyOf(response: FrameworkResponse): {
     error: { code: string; message: string };
 } {
-    return JSON.parse(
-        Buffer.from(response.body as Uint8Array).toString("utf8"),
-    ) as { error: { code: string; message: string } };
+    if (!(response.body instanceof Uint8Array)) {
+        throw new Error("Expected an error response body");
+    }
+
+    const body: unknown = JSON.parse(
+        Buffer.from(response.body).toString("utf8"),
+    );
+
+    if (
+        typeof body !== "object"
+        || body === null
+        || !("error" in body)
+        || typeof body.error !== "object"
+        || body.error === null
+        || !("code" in body.error)
+        || typeof body.error.code !== "string"
+        || !("message" in body.error)
+        || typeof body.error.message !== "string"
+    ) {
+        throw new Error("Expected a standard error response");
+    }
+
+    return {
+        error: {
+            code: body.error.code,
+            message: body.error.message,
+        },
+    };
 }
 
 const bearer = (token: string): Record<string, string> => ({
@@ -213,8 +238,11 @@ describe("authenticate", () => {
     it("keeps the principal when later middlewares copy the context", async () => {
         const { seen } = await run(auth.authenticate, bearer(token));
 
-        expect(seen).toBeDefined();
-        expect(getAuth({ ...(seen as RequestContext) })?.sub).toBe("7");
+        if (seen === undefined) {
+            throw new Error("Expected an authenticated request context");
+        }
+
+        expect(getAuth({ ...seen })?.sub).toBe("7");
     });
 });
 

@@ -158,7 +158,11 @@ describe("compression", () => {
 
         expect(response.headers["content-encoding"]).toBe("gzip");
         expect(response.headers["vary"]).toBe("Accept-Encoding");
-        expect(gunzipSync(response.body as Uint8Array).length).toBe(500);
+        if (!(response.body instanceof Uint8Array)) {
+            throw new Error("Expected a buffered compressed response");
+        }
+
+        expect(gunzipSync(response.body).length).toBe(500);
     });
 
     it("ne compresse pas sous la taille minimale", async () => {

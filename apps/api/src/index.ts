@@ -14,7 +14,7 @@ import { auth, database, store, uploads } from "./services.js";
 
 const http = createHttpMiddleware(config);
 
-registerApplicationRoutes(Route, { auth, store });
+registerApplicationRoutes(Route, { auth, store, uploads });
 
 export const kernel = createKernel({
     config,

@@ -167,7 +167,7 @@ class DefaultSchema<T> extends Schema<T> {
     ): T | Invalid {
         if (value === undefined) {
             return typeof this.fallback === "function"
-                ? (this.fallback as () => T)()
+                ? Reflect.apply(this.fallback, undefined, [])
                 : this.fallback;
         }
 
@@ -615,6 +615,13 @@ export type ObjectOutput<S extends Shape> = Simplify<
     & { [K in OptionalKeys<S>]?: Exclude<Infer<S[K]>, undefined> }
 >;
 
+function isObjectOutput<S extends Shape>(
+    value: Record<string, unknown>,
+    shape: S,
+): value is ObjectOutput<S> {
+    return Object.keys(value).every((key) => Object.hasOwn(shape, key));
+}
+
 export class ObjectSchema<S extends Shape> extends Schema<ObjectOutput<S>> {
     constructor(
         private readonly shape: S,
@@ -671,7 +678,15 @@ export class ObjectSchema<S extends Shape> extends Schema<ObjectOutput<S>> {
             }
         }
 
-        return valid ? (result as ObjectOutput<S>) : INVALID;
+        if (!valid) {
+            return INVALID;
+        }
+
+        if (!isObjectOutput(result, this.shape)) {
+            throw new Error("Validated object did not match its schema");
+        }
+
+        return result;
     }
 }
 
@@ -687,7 +702,7 @@ export const v = {
     array: <T>(item: Schema<T>): ArraySchema<T> => new ArraySchema(item),
     object: <S extends Shape>(shape: S): ObjectSchema<S> =>
         new ObjectSchema(shape),
-} as const;
+};
 
 // --------------------------------------------------------- réponse HTTP 422
 
@@ -767,7 +782,8 @@ async function readJsonBody(
             Buffer.concat(chunks),
         );
 
-        return { type: "ok", value: JSON.parse(text) as unknown };
+        const value: unknown = JSON.parse(text);
+        return { type: "ok", value };
     } catch {
         return { type: "invalid" };
     }
@@ -793,11 +809,11 @@ export interface ValidatedBodyOptions {
  * le détail des champs si la validation échoue, sinon appelle `handler`
  * avec les données nettoyées.
  */
-export function withValidatedBody<S extends Schema<unknown>>(
-    schema: S,
+export function withValidatedBody<T>(
+    schema: Schema<T>,
     handler: (
         context: RequestContext,
-        data: Infer<S>,
+        data: T,
     ) => Promise<ControllerResponse>,
     options: ValidatedBodyOptions = {},
 ): Controller {
@@ -828,7 +844,7 @@ export function withValidatedBody<S extends Schema<unknown>>(
             return validationErrorControllerResponse(result.issues);
         }
 
-        return handler(context, result.data as Infer<S>);
+        return handler(context, result.data);
     };
 }
 
@@ -837,19 +853,15 @@ export function withValidatedBody<S extends Schema<unknown>>(
  * utiliser `.coerce()` pour les nombres et booléens).
  * Une clé répétée (?a=1&a=2) donne un tableau.
  */
-export function validateQuery<S extends Schema<unknown>>(
-    schema: S,
+export function validateQuery<T>(
+    schema: Schema<T>,
     query: URLSearchParams,
-): ValidationResult<Infer<S>> {
-    const raw: Record<string, string | string[]> = Object.create(null) as
-        Record<string, string | string[]>;
-
-    for (const key of new Set(query.keys())) {
+): ValidationResult<T> {
+    const entries = Array.from(new Set(query.keys()), (key) => {
         const values = query.getAll(key);
-        raw[key] = values.length === 1 ? (values[0] as string) : values;
-    }
 
-    // Object.create(null) n'est pas un objet "plain" pour certains
-    // tests ; on le recopie sur un objet ordinaire.
-    return schema.validate({ ...raw }) as ValidationResult<Infer<S>>;
+        return [key, values.length === 1 ? values.join("") : values];
+    });
+
+    return schema.validate(Object.fromEntries(entries));
 }

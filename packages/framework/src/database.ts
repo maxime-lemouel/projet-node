@@ -21,16 +21,40 @@ export interface PoolLike extends QueryExecutor {
 
 export type PoolFactory = (config: DatabaseConfig) => PoolLike;
 
-const createPgPool: PoolFactory = (config) => new pg.Pool({
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.user,
-    password: config.password,
-    max: config.maxConnections,
-    idleTimeoutMillis: config.idleTimeoutMs,
-    connectionTimeoutMillis: config.connectionTimeoutMs,
-}) as unknown as PoolLike;
+const createPgPool: PoolFactory = (config) => {
+    const pool = new pg.Pool({
+        host: config.host,
+        port: config.port,
+        database: config.database,
+        user: config.user,
+        password: config.password,
+        max: config.maxConnections,
+        idleTimeoutMillis: config.idleTimeoutMs,
+        connectionTimeoutMillis: config.connectionTimeoutMs,
+    });
+
+    return {
+        query: async (text, values) => {
+            const result = await pool.query(text, values);
+
+            return { rows: result.rows, rowCount: result.rowCount };
+        },
+        connect: async () => {
+            const client = await pool.connect();
+
+            return {
+                query: async (text, values) => {
+                    const result = await client.query(text, values);
+
+                    return { rows: result.rows, rowCount: result.rowCount };
+                },
+                release: (destroy) => client.release(destroy),
+            };
+        },
+        end: () => pool.end(),
+        on: (event, listener) => pool.on(event, listener),
+    };
+};
 
 /** Requêtes exécutées à l'intérieur d'une transaction. */
 export class Transaction implements QueryExecutor {

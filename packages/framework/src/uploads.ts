@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { errorResponse } from "./error-response.js";
+import { errorResponse } from "./http/error-response.js";
 import type {
     Controller,
     ControllerResponse,
@@ -106,11 +106,24 @@ function failure(error: UploadError): ControllerResponse {
 }
 
 function isInterruptedUpload(error: unknown): boolean {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    const code = errorCode(error);
 
     return code === "ECONNRESET"
         || code === "ERR_STREAM_PREMATURE_CLOSE"
         || code === "ECONNABORTED";
+}
+
+function errorCode(error: unknown): string | undefined {
+    if (
+        typeof error !== "object"
+        || error === null
+        || !("code" in error)
+        || typeof error.code !== "string"
+    ) {
+        return undefined;
+    }
+
+    return error.code;
 }
 
 export function createUploads(config: UploadConfig): Uploads {
@@ -285,7 +298,7 @@ export function createUploads(config: UploadConfig): Uploads {
             // O_NOFOLLOW : un lien symbolique placé dans le répertoire n'est pas suivi.
             handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
         } catch (error) {
-            const code = (error as NodeJS.ErrnoException).code;
+            const code = errorCode(error);
 
             if (code === "ENOENT" || code === "ELOOP" || code === "EISDIR") {
                 return notFound();

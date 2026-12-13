@@ -127,22 +127,39 @@ curl -i -X POST http://localhost:3000/health
 
 ## API du carnet de voyage
 
-Au démarrage, l'application crée les tables `users`, `journeys`, `stages` et `comments` si elles n'existent pas encore. Les routes métier sont servies en `/v1` et `/v2`. Il faut d'abord créer un compte puis envoyer le jeton reçu avec `Authorization: Bearer <token>` pour les routes protégées.
+Au démarrage, l'application crée ou met à jour les tables `users`, `journeys`, `stages` et `comments`. Les routes métier existent en `/v1` et `/v2`. Crée un compte puis envoie le jeton reçu avec `Authorization: Bearer <token>` pour les routes protégées.
 
 | Méthode | Route | Accès |
 |---|---|---|
-| `POST` | `/v1/auth/register` | Public |
-| `POST` | `/v1/auth/login` | Public |
-| `GET`, `PATCH` | `/v1/auth/me` | Connecté |
-| `GET`, `POST` | `/v1/journeys` | Connecté |
-| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}` | Connecté; modification réservée au propriétaire |
-| `GET`, `POST` | `/v1/journeys/{journeyId}/stages` | Connecté |
-| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}/stages/{stageId}` | Connecté; modification réservée au propriétaire |
-| `GET`, `POST` | `/v1/journeys/{journeyId}/stages/{stageId}/comments` | Connecté |
-| `PATCH`, `DELETE` | `/v1/comments/{commentId}` | Auteur; le propriétaire du carnet peut aussi supprimer |
-| `GET` | `/v2/journeys/{journeyId}/summary` | Connecté; renvoie aussi le nombre d'étapes et de commentaires |
+| `POST` | `/v1/auth/register`, `/v2/auth/register` | Public |
+| `POST` | `/v1/auth/login`, `/v2/auth/login` | Public |
+| `GET`, `PATCH` | `/v1/auth/me`, `/v2/auth/me` | Connecté |
+| `POST` | `/v1/auth/me/avatar`, `/v2/auth/me/avatar` | Connecté |
+| `GET`, `POST` | `/v1/journeys`, `/v2/journeys` | Connecté |
+| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}`, `/v2/journeys/{journeyId}` | Connecté; modification réservée au propriétaire |
+| `POST` | `/v1/journeys/{journeyId}/cover`, `/v2/journeys/{journeyId}/cover` | Propriétaire |
+| `GET`, `POST` | `/v1/journeys/{journeyId}/stages`, `/v2/journeys/{journeyId}/stages` | Connecté |
+| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}/stages/{stageId}`, `/v2/journeys/{journeyId}/stages/{stageId}` | Connecté; modification réservée au propriétaire |
+| `POST` | `/v1/journeys/{journeyId}/stages/{stageId}/photo`, `/v2/journeys/{journeyId}/stages/{stageId}/photo` | Propriétaire |
+| `GET`, `POST` | `/v1/journeys/{journeyId}/comments`, `/v2/journeys/{journeyId}/comments` | Connecté |
+| `PATCH`, `DELETE` | `/v1/comments/{commentId}`, `/v2/comments/{commentId}` | Auteur; le propriétaire du carnet peut aussi supprimer |
+| `GET`, `HEAD` | `/files/{name}` | Public; le nom doit désigner un fichier généré par l'API |
+| `GET` | `/metrics` | Public; compte JSON des comptes, carnets, étapes et commentaires |
 
-Les listes acceptent `page` et `perPage` (maximum 100). La liste des carnets accepte aussi `search`, `visibility` (`private` ou `public`) et `sort` (`createdAt`, `updatedAt` ou `title`). Les carnets privés ne sont visibles que par leur propriétaire; les carnets publics sont consultables par les utilisateurs connectés. Les erreurs de validation renvoient le statut `422` et le détail des champs.
+Les deux versions ont les mêmes opérations, mais pas les mêmes réponses de lecture. La liste v1 renvoie seulement `id`, `title`, `summary`, `createdAt` et `stageCount`. La liste v2 ajoute l'auteur, `coverUrl`, les tags et `updatedAt`. Le détail v2 renvoie aussi les étapes (triées par position) et les commentaires dans la même réponse HTTP.
+
+Les listes acceptent `page` et `perPage`; toute valeur de `perPage` supérieure à 100 est ramenée à 100. La liste des carnets accepte également `authorId`, `search` (titre et résumé), `visibility` (`private` ou `public`) et `sort` (`createdAt`, `title`, `stageCount` ou `commentCount`), avec `direction` (`asc` ou `desc`). Les carnets privés ne sont visibles que par leur propriétaire; les carnets publics sont consultables par les utilisateurs connectés. Les suppressions de commentaires sont logiques (`deleted_at`) et ceux-ci ne sont plus renvoyés.
+
+Les routes d'upload attendent le fichier brut dans le corps HTTP, avec son type dans `Content-Type` (pas de formulaire multipart). Exemple :
+
+```bash
+curl -X POST http://localhost:3000/v1/auth/me/avatar \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: image/png" \
+  --data-binary "@avatar.png"
+```
+
+Le nom du fichier est généré par le serveur; l'URL retournée (`avatarUrl`, `coverUrl` ou `photoUrl`) peut être utilisée pour le lire. Les erreurs de validation renvoient le statut `422` et le détail des champs.
 
 ### Maj projet
 1. Vérifier le dépôt

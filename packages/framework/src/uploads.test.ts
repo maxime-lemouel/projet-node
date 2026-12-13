@@ -92,6 +92,29 @@ function upload(
     });
 }
 
+async function storedFile(response: Response): Promise<StoredFile> {
+    const value: unknown = await response.json();
+
+    if (
+        typeof value !== "object"
+        || value === null
+        || !("name" in value)
+        || typeof value.name !== "string"
+        || !("type" in value)
+        || typeof value.type !== "string"
+        || !("size" in value)
+        || typeof value.size !== "number"
+    ) {
+        throw new Error("Expected stored file metadata");
+    }
+
+    return {
+        name: value.name,
+        type: value.type,
+        size: value.size,
+    };
+}
+
 beforeEach(async () => {
     directory = join(await mkdtemp(join(tmpdir(), "uploads-")), "store");
 });
@@ -112,7 +135,7 @@ describe("save", () => {
         await setup();
 
         const response = await upload(PNG, "image/png");
-        const stored = await response.json() as StoredFile;
+        const stored = await storedFile(response);
 
         expect(response.status).toBe(201);
         expect(stored.name).toMatch(/^[0-9a-f-]{36}\.png$/);
@@ -133,7 +156,7 @@ describe("save", () => {
             },
             body: PNG,
         });
-        const stored = await response.json() as StoredFile;
+        const stored = await storedFile(response);
 
         expect(stored.name).not.toContain("evil");
         expect(stored.name.endsWith(".png")).toBe(true);
@@ -219,7 +242,7 @@ describe("save", () => {
 
 describe("serve", () => {
     async function store(): Promise<StoredFile> {
-        return await (await upload(PNG, "image/png")).json() as StoredFile;
+        return storedFile(await upload(PNG, "image/png"));
     }
 
     it("streams the file with safe headers", async () => {

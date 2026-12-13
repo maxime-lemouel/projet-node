@@ -41,7 +41,20 @@ export interface Page<T = Record<string, unknown>> {
     };
 }
 
-export const COMPARISON_OPERATORS = [
+export type ComparisonOperator =
+    | "="
+    | "<>"
+    | "!="
+    | "<"
+    | "<="
+    | ">"
+    | ">="
+    | "like"
+    | "not like"
+    | "ilike"
+    | "not ilike";
+
+export const COMPARISON_OPERATORS: readonly ComparisonOperator[] = [
     "=",
     "<>",
     "!=",
@@ -53,19 +66,17 @@ export const COMPARISON_OPERATORS = [
     "not like",
     "ilike",
     "not ilike",
-] as const;
+];
 
-export type ComparisonOperator = typeof COMPARISON_OPERATORS[number];
+export type AggregateFunction = "count" | "sum" | "avg" | "min" | "max";
 
-export const AGGREGATE_FUNCTIONS = [
+export const AGGREGATE_FUNCTIONS: readonly AggregateFunction[] = [
     "count",
     "sum",
     "avg",
     "min",
     "max",
-] as const;
-
-export type AggregateFunction = typeof AGGREGATE_FUNCTIONS[number];
+];
 
 export type SortDirection = "asc" | "desc";
 
@@ -112,9 +123,14 @@ function quoteWithAlias(expression: string): string {
         return quoteIdentifier(expression.trim());
     }
 
-    return `${quoteIdentifier(match[1] as string)} AS ${
-        quoteSegment(match[2] as string, expression)
-    }`;
+    const table = match[1];
+    const alias = match[2];
+
+    if (table === undefined || alias === undefined) {
+        throw new Error(`Invalid SQL alias "${expression}"`);
+    }
+
+    return `${quoteIdentifier(table)} AS ${quoteSegment(alias, expression)}`;
 }
 
 function quoteColumnOrStar(column: string): string {
@@ -124,7 +140,7 @@ function quoteColumnOrStar(column: string): string {
 function assertOperator(operator: string): string {
     const normalized = operator.trim().toLowerCase().replace(/\s+/g, " ");
 
-    if (!(COMPARISON_OPERATORS as readonly string[]).includes(normalized)) {
+    if (!COMPARISON_OPERATORS.some((candidate) => candidate === normalized)) {
         throw new Error(`Unsupported operator "${operator}"`);
     }
 
@@ -277,7 +293,7 @@ export class ConditionGroup {
 
         if (args.length === 1 && typeof first === "function") {
             const group = new ConditionGroup();
-            (first as (group: ConditionGroup) => void)(group);
+            Reflect.apply(first, undefined, [group]);
             this.conditions.push({
                 boolean,
                 node: { kind: "group", group },
@@ -464,12 +480,15 @@ interface OrderClause {
 
 function assertAggregate(fn: string): AggregateFunction {
     const normalized = fn.toLowerCase();
+    const aggregate = AGGREGATE_FUNCTIONS.find(
+        (candidate) => candidate === normalized,
+    );
 
-    if (!(AGGREGATE_FUNCTIONS as readonly string[]).includes(normalized)) {
+    if (aggregate === undefined) {
         throw new Error(`Unsupported aggregate function "${fn}"`);
     }
 
-    return normalized as AggregateFunction;
+    return aggregate;
 }
 
 function compileAggregate(
@@ -788,15 +807,15 @@ export class QueryBuilder extends ConditionGroup {
 
     // ------------------------------------------------------------ exécution
 
-    async get<T = Record<string, unknown>>(): Promise<T[]> {
+    async get(): Promise<readonly Record<string, unknown>[]> {
         const { text, values } = this.toSQL();
         const result = await this.executor.query(text, [...values]);
 
-        return result.rows as T[];
+        return result.rows;
     }
 
-    async first<T = Record<string, unknown>>(): Promise<T | undefined> {
-        const rows = await this.limit(1).get<T>();
+    async first(): Promise<Record<string, unknown> | undefined> {
+        const rows = await this.limit(1).get();
 
         return rows[0];
     }
@@ -863,11 +882,11 @@ export class QueryBuilder extends ConditionGroup {
         return value === null ? null : Number(value);
     }
 
-    async paginate<T = Record<string, unknown>>(
+    async paginate(
         page: number,
         perPage: number,
         maxPerPage = 100,
-    ): Promise<Page<T>> {
+    ): Promise<Page<Record<string, unknown>>> {
         assertPositiveInteger(page, "page");
         assertPositiveInteger(perPage, "perPage");
 
@@ -878,7 +897,7 @@ export class QueryBuilder extends ConditionGroup {
         const total = await this.count();
         const data = await this.limit(perPage)
             .offset((page - 1) * perPage)
-            .get<T>();
+            .get();
 
         return {
             data,
@@ -897,25 +916,24 @@ export class QueryBuilder extends ConditionGroup {
             : ` RETURNING ${this.returningColumns.map(quoteColumnOrStar).join(", ")}`;
     }
 
-    private async run<T>(query: CompiledQuery): Promise<MutationResult<T>> {
+    private async run(query: CompiledQuery): Promise<MutationResult> {
         const result = await this.executor.query(
             query.text,
             [...query.values],
         );
 
         return {
-            rows: result.rows as readonly T[],
+            rows: result.rows,
             rowCount: result.rowCount ?? result.rows.length,
         };
     }
 
-    async insert<T = Record<string, unknown>>(
+    async insert(
         values: Readonly<Record<string, Value>>
             | readonly Readonly<Record<string, Value>>[],
-    ): Promise<MutationResult<T>> {
-        const rows = Array.isArray(values)
-            ? values as readonly Readonly<Record<string, Value>>[]
-            : [values as Readonly<Record<string, Value>>];
+    ): Promise<MutationResult> {
+        const rows: readonly Readonly<Record<string, Value>>[] =
+            Array.isArray(values) ? values : [values];
         const first = rows[0];
 
         if (first === undefined) {
@@ -955,12 +973,12 @@ export class QueryBuilder extends ConditionGroup {
             keys.map(quoteIdentifier).join(", ")
         }) VALUES ${tuples.join(", ")}${this.compileReturning()}`;
 
-        return this.run<T>({ text, values: params.values });
+        return this.run({ text, values: params.values });
     }
 
-    async update<T = Record<string, unknown>>(
+    async update(
         values: Readonly<Record<string, Value>>,
-    ): Promise<MutationResult<T>> {
+    ): Promise<MutationResult> {
         const entries = Object.entries(values);
 
         if (entries.length === 0) {
@@ -979,10 +997,10 @@ export class QueryBuilder extends ConditionGroup {
             assignments.join(", ")
         }${where === "" ? "" : ` WHERE ${where}`}${this.compileReturning()}`;
 
-        return this.run<T>({ text, values: params.values });
+        return this.run({ text, values: params.values });
     }
 
-    async delete<T = Record<string, unknown>>(): Promise<MutationResult<T>> {
+    async delete(): Promise<MutationResult> {
         this.assertHasCondition("delete");
 
         const params = new Params();
@@ -991,7 +1009,7 @@ export class QueryBuilder extends ConditionGroup {
             where === "" ? "" : ` WHERE ${where}`
         }${this.compileReturning()}`;
 
-        return this.run<T>({ text, values: params.values });
+        return this.run({ text, values: params.values });
     }
 
     private assertHasCondition(operation: string): void {
