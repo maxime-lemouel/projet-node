@@ -143,6 +143,47 @@ export type ControllerResponseSerializer = (
     response: ControllerResponse,
 ) => Promise<FrameworkResponse>;
 
+export interface DatabaseConfig {
+    readonly host: string;
+    readonly port: number;
+    readonly database: string;
+    readonly user: string;
+    readonly password: string;
+    readonly maxConnections: number;
+    readonly idleTimeoutMs: number;
+    readonly connectionTimeoutMs: number;
+}
+
+export interface AuthConfig {
+    readonly jwt: {
+        readonly secret: string;
+        readonly expiresInSeconds: number;
+        readonly issuer?: string;
+    };
+    readonly bcrypt: {
+        readonly cost: number;
+    };
+}
+
+export interface UploadConfig {
+    readonly directory: string;
+    readonly maxFileSizeBytes: number;
+    readonly allowedTypes: Readonly<Record<string, string>>;
+}
+
+export interface AuthPrincipal {
+    readonly sub: string;
+    readonly role: string;
+    readonly expiresAt: number;
+}
+
+export type TokenVerification =
+    | { readonly valid: true; readonly principal: AuthPrincipal }
+    | {
+        readonly valid: false;
+        readonly reason: "expired" | "invalid";
+    };
+
 /**
  * Configuration du framework.
  */
@@ -166,4 +207,8 @@ export interface FrameworkConfig {
         readonly compression?: CompressionOptions;
         readonly logger?: LoggerConfig;
     };
+
+    readonly database?: DatabaseConfig;
+    readonly auth?: AuthConfig;
+    readonly uploads?: UploadConfig;
 }

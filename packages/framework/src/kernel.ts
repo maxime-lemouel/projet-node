@@ -29,7 +29,6 @@ export interface KernelAddress {
 export interface KernelOptions {
     readonly config: unknown;
     readonly middleware?: readonly Middleware[];
-    /** En-têtes posés sur toutes les réponses (sécurité). */
     readonly defaultHeaders?: Readonly<Record<string, string>>;
     readonly runChain: RunChain;
     readonly serialize: ControllerResponseSerializer;
@@ -336,6 +335,7 @@ async function handleRequest(
     outgoing: ServerResponse,
     config: FrameworkConfig,
     middleware: readonly Middleware[],
+    defaultHeaders: Readonly<Record<string, string>>,
     runChain: RunChain,
     serialize: ControllerResponseSerializer,
 ): Promise<void> {
@@ -422,7 +422,17 @@ async function handleRequest(
         response = createInternalServerError();
     }
 
-    await sendResponseSafely(outgoing, response, isHeadRequest);
+    await sendResponseSafely(
+        outgoing,
+        {
+            ...response,
+            headers: {
+                ...defaultHeaders,
+                ...response.headers,
+            },
+        },
+        isHeadRequest,
+    );
 }
 
 /**
@@ -519,16 +529,12 @@ export function createKernel(options: KernelOptions): Kernel {
         const selectedConfig = bootState.config;
         const globalMiddleware = options.middleware ?? [];
         const server = createServer((request, outgoing) => {
-            // Posés avant tout traitement : présents même sur les erreurs.
-            for (const [name, value] of Object.entries(options.defaultHeaders ?? {})) {
-                outgoing.setHeader(name, value);
-            }
-
             void handleRequest(
                 request,
                 outgoing,
                 selectedConfig,
                 globalMiddleware,
+                options.defaultHeaders ?? {},
                 options.runChain,
                 options.serialize,
             );

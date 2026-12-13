@@ -11,9 +11,10 @@
     "dev": "npm run dev --workspace=@carnet/api",
     "build": "npm run build --workspace=@carnet/api",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --coverage"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^4.1.12",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",

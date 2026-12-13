@@ -1,4 +1,9 @@
 import { validateHttpSections } from "./http/validate.js";
+import {
+    validateAuthConfig,
+    validateDatabaseConfig,
+    validateUploadsConfig,
+} from "./config-sections.js";
 import type { FrameworkConfig } from "./types.js";
 
 function isRecord(
@@ -90,4 +95,16 @@ export function validateFrameworkConfig(
     }
 
     validateHttpSections(config);
+
+    if (config["database"] !== undefined) {
+        validateDatabaseConfig(config["database"]);
+    }
+
+    if (config["auth"] !== undefined) {
+        validateAuthConfig(config["auth"]);
+    }
+
+    if (config["uploads"] !== undefined) {
+        validateUploadsConfig(config["uploads"]);
+    }
 }

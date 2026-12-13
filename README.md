@@ -1,6 +1,6 @@
 ## Utiliser le framework
 
-L'application (`apps/api`) ne contient aucun code technique : elle déclare ses routes et démarre le kernel exposé par `@carnet/framework`.
+L'application (`apps/api`) utilise le kernel exposé par `@carnet/framework`, configure ses services PostgreSQL/authentification et déclare les routes propres au carnet de voyage.
 
 ### 1. Déclarer une route
 
@@ -124,6 +124,25 @@ curl -i -X POST http://localhost:3000/health
 ### 5. Arrêt propre
 
 `Ctrl+C` (signal SIGINT) ou `docker compose stop` (signal SIGTERM) déclenchent l'arrêt gracieux : le serveur n'accepte plus de connexions, les requêtes en cours se terminent (au maximum `shutdownTimeoutMs`, 8 secondes), puis le processus se termine.
+
+## API du carnet de voyage
+
+Au démarrage, l'application crée les tables `users`, `journeys`, `stages` et `comments` si elles n'existent pas encore. Les routes métier sont servies en `/v1` et `/v2`. Il faut d'abord créer un compte puis envoyer le jeton reçu avec `Authorization: Bearer <token>` pour les routes protégées.
+
+| Méthode | Route | Accès |
+|---|---|---|
+| `POST` | `/v1/auth/register` | Public |
+| `POST` | `/v1/auth/login` | Public |
+| `GET`, `PATCH` | `/v1/auth/me` | Connecté |
+| `GET`, `POST` | `/v1/journeys` | Connecté |
+| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}` | Connecté; modification réservée au propriétaire |
+| `GET`, `POST` | `/v1/journeys/{journeyId}/stages` | Connecté |
+| `GET`, `PATCH`, `DELETE` | `/v1/journeys/{journeyId}/stages/{stageId}` | Connecté; modification réservée au propriétaire |
+| `GET`, `POST` | `/v1/journeys/{journeyId}/stages/{stageId}/comments` | Connecté |
+| `PATCH`, `DELETE` | `/v1/comments/{commentId}` | Auteur; le propriétaire du carnet peut aussi supprimer |
+| `GET` | `/v2/journeys/{journeyId}/summary` | Connecté; renvoie aussi le nombre d'étapes et de commentaires |
+
+Les listes acceptent `page` et `perPage` (maximum 100). La liste des carnets accepte aussi `search`, `visibility` (`private` ou `public`) et `sort` (`createdAt`, `updatedAt` ou `title`). Les carnets privés ne sont visibles que par leur propriétaire; les carnets publics sont consultables par les utilisateurs connectés. Les erreurs de validation renvoient le statut `422` et le détail des champs.
 
 ### Maj projet
 1. Vérifier le dépôt

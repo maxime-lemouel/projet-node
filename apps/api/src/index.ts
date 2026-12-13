@@ -2,15 +2,19 @@ import {
     createHttpMiddleware,
     createKernel,
     runChain,
+    Route,
     securityHeaders,
     serialize,
 } from "@carnet/framework";
 
 import { config } from "./config.js";
-import "./routes.js";
-import { database, uploads } from "./services.js";
+import { initializeApplicationSchema } from "./schema.js";
+import { registerApplicationRoutes } from "./routes.js";
+import { auth, database, store, uploads } from "./services.js";
 
 const http = createHttpMiddleware(config);
+
+registerApplicationRoutes(Route, { auth, store });
 
 export const kernel = createKernel({
     config,
@@ -20,7 +24,13 @@ export const kernel = createKernel({
     // Ouverture : la base d'abord (échec = pas de démarrage), puis le dépôt de fichiers.
     onBoot: async () => {
         await database.connect();
-        await uploads.init();
+        try {
+            await initializeApplicationSchema(database);
+            await uploads.init();
+        } catch (error) {
+            await database.close();
+            throw error;
+        }
     },
     // Fermeture : le serveur n'accepte plus rien et a fini ses requêtes en cours.
     onShutdown: async () => {

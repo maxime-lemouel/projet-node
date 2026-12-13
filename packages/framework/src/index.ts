@@ -1,6 +1,15 @@
 export type * from "./types.js";
 
 export { validateFrameworkConfig } from "./config.js";
+export {
+    FORBIDDEN_UPLOAD_EXTENSIONS,
+    MAX_BCRYPT_COST,
+    MIN_BCRYPT_COST,
+    MIN_JWT_SECRET_LENGTH,
+    validateAuthConfig,
+    validateDatabaseConfig,
+    validateUploadsConfig,
+} from "./config-sections.js";
 
 export {
     isApiVersion,
@@ -66,3 +75,41 @@ export { rateLimit } from "./http/rate-limit.js";
 export type { RateLimiter, RateLimitOptions } from "./http/rate-limit.js";
 export { securityHeaders } from "./http/security.js";
 export type { SecurityOptions } from "./http/security.js";
+export { createAuth, getAuth } from "./auth.js";
+export type { AuthService } from "./auth.js";
+export type { ClientLike, PoolFactory, PoolLike } from "./database.js";
+export { createDatabase, Database, Transaction } from "./database.js";
+export type { StoredFile, Uploads } from "./uploads.js";
+export { createUploads } from "./uploads.js";
+export type {
+    AggregateFunction,
+    ComparisonOperator,
+    Page,
+    QueryExecutor,
+    QueryResultLike,
+    SortDirection,
+} from "./query-builder.js";
+export { QueryBuilder } from "./query-builder.js";
+export {
+    ArraySchema,
+    BooleanSchema,
+    ListSchema,
+    NumberSchema,
+    ObjectSchema,
+    Schema,
+    StringSchema,
+    VALIDATION_ERROR_CODE,
+    validationErrorBody,
+    validationErrorControllerResponse,
+    validationErrorResponse,
+    v,
+    validateQuery,
+    withValidatedBody,
+} from "./validation.js";
+export type {
+    Infer,
+    ObjectOutput,
+    ValidatedBodyOptions,
+    ValidationIssue,
+    ValidationResult,
+} from "./validation.js";
