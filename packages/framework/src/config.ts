@@ -1,3 +1,4 @@
+import { validateHttpSections } from "./http/validate.js";
 import type { FrameworkConfig } from "./types.js";
 
 function isRecord(
@@ -87,4 +88,6 @@ export function validateFrameworkConfig(
             "routing.defaultVersion must match the format v followed by an integer",
         );
     }
+
+    validateHttpSections(config);
 }

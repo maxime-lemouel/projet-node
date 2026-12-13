@@ -1,30 +1,26 @@
+import {
+    createHttpMiddleware,
+    createKernel,
+    runChain,
+    securityHeaders,
+    serialize,
+} from "@carnet/framework";
 
-import { createServer } from "node:http";
+import { config } from "./config.js";
+import "./routes.js";
 
-const port = Number(process.env["PORT"] ?? 3000);
+const http = createHttpMiddleware(config);
 
-const server = createServer((request, response) => {
-    if (request.url === "/health") {
-        response.writeHead(200, {
-            "Content-Type": "application/json",
-        });
-
-        response.end(JSON.stringify({
-            status: "ok",
-        }));
-
-        return;
-    }
-
-    response.writeHead(404, {
-        "Content-Type": "application/json",
-    });
-
-    response.end(JSON.stringify({
-        error: "Not Found",
-    }));
+export const kernel = createKernel({
+    config,
+    runChain,
+    serialize,
+    middleware: http.middleware,
+    onShutdown: async () => http.dispose(),
+    defaultHeaders: securityHeaders(config.http.security),
 });
 
-server.listen(port, "0.0.0.0", () => {
-    console.log(`API WSL2 hot reload on port ${port}`);
-});
+await kernel.boot();
+const address = await kernel.start();
+
+console.log(`API listening on http://${address.host}:${address.port}`);
