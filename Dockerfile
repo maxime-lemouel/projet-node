@@ -38,6 +38,10 @@ WORKDIR /home/node
 # Bundle compilé et configuration ESM
 COPY --chown=node:node --from=build /home/node/apps/api/dist/index.mjs ./index.mjs
 
+# Dossier des fichiers téléversés, créé par node : le volume monté dessus
+# hérite de ce propriétaire (sinon il appartiendrait à root).
+RUN mkdir /home/node/uploads
+
 EXPOSE 3000
 
 CMD ["node", "index.mjs"]

@@ -4,6 +4,11 @@ const host = process.env["HOST"];
 const port = process.env["PORT"];
 const corsOrigins = process.env["CORS_ORIGINS"];
 
+/** Lit une variable d'environnement ; chaîne vide si absente. */
+function stringFromEnv(name: string): string {
+    return process.env[name] ?? "";
+}
+
 function numberFromEnv(name: string, fallback: number): number {
     const value = process.env[name];
 
@@ -62,6 +67,39 @@ export const config = {
         logger: {
             enabled: true,
             format: process.env["LOG_FORMAT"] === "text" ? "text" : "json",
+        },
+    },
+    // Aucun secret n'a de valeur par défaut : une variable absente donne une
+    // chaîne vide, et le kernel refuse de démarrer en nommant la valeur.
+    database: {
+        host: stringFromEnv("DB_HOST"),
+        port: numberFromEnv("DB_PORT", 5432),
+        database: stringFromEnv("DB_NAME"),
+        user: stringFromEnv("DB_USER"),
+        password: stringFromEnv("DB_PASSWORD"),
+        maxConnections: numberFromEnv("DB_POOL_MAX", 10),
+        idleTimeoutMs: 30_000,
+        connectionTimeoutMs: 5_000,
+    },
+    auth: {
+        jwt: {
+            secret: stringFromEnv("JWT_SECRET"),
+            expiresInSeconds: numberFromEnv("JWT_EXPIRES_IN_SECONDS", 3600),
+        },
+        bcrypt: {
+            cost: numberFromEnv("BCRYPT_COST", 12),
+        },
+    },
+    uploads: {
+        directory: stringFromEnv("UPLOAD_DIR") === ""
+            ? "./uploads"
+            : stringFromEnv("UPLOAD_DIR"),
+        maxFileSizeBytes: numberFromEnv("UPLOAD_MAX_BYTES", 5 * 1024 * 1024),
+        allowedTypes: {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/gif": ".gif",
+            "image/webp": ".webp",
         },
     },
 } satisfies FrameworkConfig;

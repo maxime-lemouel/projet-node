@@ -8,6 +8,7 @@ import {
 
 import { config } from "./config.js";
 import "./routes.js";
+import { database, uploads } from "./services.js";
 
 const http = createHttpMiddleware(config);
 
@@ -16,7 +17,16 @@ export const kernel = createKernel({
     runChain,
     serialize,
     middleware: http.middleware,
-    onShutdown: async () => http.dispose(),
+    // Ouverture : la base d'abord (échec = pas de démarrage), puis le dépôt de fichiers.
+    onBoot: async () => {
+        await database.connect();
+        await uploads.init();
+    },
+    // Fermeture : le serveur n'accepte plus rien et a fini ses requêtes en cours.
+    onShutdown: async () => {
+        http.dispose();
+        await database.close();
+    },
     defaultHeaders: securityHeaders(config.http.security),
 });
 
