@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
     FrameworkResponse,
     RequestContext,
-} from "@carnet/framework";
+} from "../types.js";
 
 import { createRequestMetrics } from "./request-metrics.js";
 

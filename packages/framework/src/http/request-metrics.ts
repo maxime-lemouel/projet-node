@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 
-import type { FrameworkResponse, Middleware } from "@carnet/framework";
+import type { FrameworkResponse, Middleware } from "../types.js";
 
 export interface RequestMetricsSnapshot {
     readonly requestCount: number;

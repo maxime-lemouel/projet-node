@@ -66,6 +66,11 @@ export { createHttpMiddleware } from "./http/middlewares.js";
 export type { HttpMiddleware } from "./http/middlewares.js";
 export { compression } from "./http/compression.js";
 export type { CompressionOptions } from "./http/compression.js";
+export { createRequestMetrics } from "./http/request-metrics.js";
+export type {
+    RequestMetrics,
+    RequestMetricsSnapshot,
+} from "./http/request-metrics.js";
 export { cors } from "./http/cors.js";
 export type { CorsOptions } from "./http/cors.js";
 export { errorHandler } from "./http/error-handler.js";

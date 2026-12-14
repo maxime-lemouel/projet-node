@@ -10,6 +10,7 @@ import type {
     ControllerResponse,
     Infer,
     RequestContext,
+    RequestMetrics,
     ValidationIssue,
     ValidationResult,
 } from "@carnet/framework";
@@ -35,7 +36,6 @@ import type {
     ApiStore,
     Journey,
 } from "./store.js";
-import type { RequestMetrics } from "./request-metrics.js";
 
 interface RouteDependencies {
     readonly auth: AuthService;

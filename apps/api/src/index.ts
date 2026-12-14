@@ -5,12 +5,12 @@ import {
     Route,
     securityHeaders,
     serialize,
+    createRequestMetrics,
 } from "@carnet/framework";
 
 import { config } from "./config.js";
 import { initializeApplicationSchema } from "./schema.js";
 import { registerApplicationRoutes } from "./routes.js";
-import { createRequestMetrics } from "./request-metrics.js";
 import { auth, database, store, uploads } from "./services.js";
 
 const http = createHttpMiddleware(config);

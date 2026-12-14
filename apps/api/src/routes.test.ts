@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 
 import {
     createAuth,
+    createRequestMetrics,
     Router,
     serialize,
 } from "@carnet/framework";
@@ -15,7 +16,6 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { registerApplicationRoutes } from "./routes.js";
-import { createRequestMetrics } from "./request-metrics.js";
 import type {
     Account,
     AccountCredentials,
