@@ -15,6 +15,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { registerApplicationRoutes } from "./routes.js";
+import { createRequestMetrics } from "./request-metrics.js";
 import type {
     Account,
     AccountCredentials,
@@ -150,9 +151,11 @@ function fakeStore(overrides: Partial<ApiStore> = {}): ApiStore {
 function createTestRouter(store = fakeStore()): {
     readonly auth: ReturnType<typeof createAuth>;
     readonly router: Router;
+    readonly requestMetrics: ReturnType<typeof createRequestMetrics>;
 } {
     const router = new Router();
     const auth = createAuth(authConfig);
+    const requestMetrics = createRequestMetrics();
     const uploads: Uploads = {
         init: async () => {},
         save: async () => ({
@@ -171,10 +174,11 @@ function createTestRouter(store = fakeStore()): {
         auth,
         store,
         uploads,
+        requestMetrics,
     });
     router.finalize("v1");
 
-    return { auth, router };
+    return { auth, router, requestMetrics };
 }
 
 function contextFor(
@@ -276,6 +280,39 @@ describe("application routes", () => {
             "POST",
             `/v1/journeys/${sampleJourney.id}/stages/${sampleStage.id}/comments`,
         ).type).toBe("not_found");
+    });
+
+    it("includes HTTP request counters in /metrics", async () => {
+        const { router, requestMetrics } = createTestRouter();
+        const rateLimited: FrameworkResponse = {
+            status: 429,
+            headers: {},
+            body: new Uint8Array(),
+        };
+
+        await requestMetrics.middleware(
+            contextFor("GET", "/health", {}, undefined),
+            async () => rateLimited,
+        );
+
+        const resolution = router.resolve("GET", "/metrics");
+
+        if (resolution.type !== "matched") {
+            throw new Error("Expected the metrics route to match");
+        }
+
+        const response = await resolution.route.controller(contextFor(
+            "GET",
+            "/metrics",
+            resolution.params,
+            resolution.route.version,
+        ));
+        const data = objectValue(response.data);
+
+        expect(data["accounts"]).toBe(1);
+        expect(data["requestCount"]).toBe(1);
+        expect(data["tooManyRequests"]).toBe(1);
+        expect(data["averageDurationMs"]).toEqual(expect.any(Number));
     });
 
     it("returns field-level validation errors before touching persistence", async () => {

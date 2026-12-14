@@ -144,9 +144,11 @@ Au démarrage, l'application crée ou met à jour les tables `users`, `journeys`
 | `GET`, `POST` | `/v1/journeys/{journeyId}/comments`, `/v2/journeys/{journeyId}/comments` | Connecté |
 | `PATCH`, `DELETE` | `/v1/comments/{commentId}`, `/v2/comments/{commentId}` | Auteur; le propriétaire du carnet peut aussi supprimer |
 | `GET`, `HEAD` | `/files/{name}` | Public; le nom doit désigner un fichier généré par l'API |
-| `GET` | `/metrics` | Public; compte JSON des comptes, carnets, étapes et commentaires |
+| `GET` | `/metrics` | Public; compte JSON des comptes, carnets, étapes, commentaires et métriques HTTP |
 
 Les deux versions ont les mêmes opérations, mais pas les mêmes réponses de lecture. La liste v1 renvoie seulement `id`, `title`, `summary`, `createdAt` et `stageCount`. La liste v2 ajoute l'auteur, `coverUrl`, les tags et `updatedAt`. Le détail v2 renvoie aussi les étapes (triées par position) et les commentaires dans la même réponse HTTP.
+
+`/metrics` inclut les compteurs cumulés de requêtes terminées (`requestCount`), leur durée moyenne en millisecondes (`averageDurationMs`) et le nombre de réponses `429` (`tooManyRequests`), en plus des totaux issus de la base. La durée inclut les middlewares HTTP, notamment la compression et la limitation de débit.
 
 Les listes acceptent `page` et `perPage`; toute valeur de `perPage` supérieure à 100 est ramenée à 100. La liste des carnets accepte également `authorId`, `search` (titre et résumé), `visibility` (`private` ou `public`) et `sort` (`createdAt`, `title`, `stageCount` ou `commentCount`), avec `direction` (`asc` ou `desc`). Les carnets privés ne sont visibles que par leur propriétaire; les carnets publics sont consultables par les utilisateurs connectés. Les suppressions de commentaires sont logiques (`deleted_at`) et ceux-ci ne sont plus renvoyés.
 

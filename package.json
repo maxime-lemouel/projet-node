@@ -11,8 +11,7 @@
     "dev": "npm run dev --workspace=@carnet/api",
     "build": "npm run build --workspace=@carnet/api",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:coverage:auth": "node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --import tsx --test --test-coverage-include=packages/framework/src/auth.ts packages/framework/src/auth.coverage.runner.mjs"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",

@@ -35,11 +35,13 @@ import type {
     ApiStore,
     Journey,
 } from "./store.js";
+import type { RequestMetrics } from "./request-metrics.js";
 
 interface RouteDependencies {
     readonly auth: AuthService;
     readonly store: ApiStore;
     readonly uploads: Uploads;
+    readonly requestMetrics: RequestMetrics;
 }
 
 const API_VERSIONS: readonly ("v1" | "v2")[] = ["v1", "v2"];
@@ -225,14 +227,17 @@ export function registerApplicationRoutes(
     router: Router,
     dependencies: RouteDependencies,
 ): void {
-    const { auth, store, uploads } = dependencies;
+    const { auth, store, uploads, requestMetrics } = dependencies;
 
     router.get("/health", async () =>
         json({ status: "ok" })
     ).name("health").unversioned();
 
     router.get("/metrics", async () =>
-        json(await store.getMetrics())
+        json({
+            ...await store.getMetrics(),
+            ...requestMetrics.snapshot(),
+        })
     ).name("metrics").unversioned();
 
     router.get(

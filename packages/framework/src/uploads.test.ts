@@ -10,6 +10,7 @@ import { Route } from "./router.js";
 import type {
     FrameworkConfig,
     Next,
+    RequestContext,
     RunChain,
     UploadConfig,
 } from "./types.js";
@@ -79,6 +80,23 @@ async function setup(overrides: Partial<UploadConfig> = {}): Promise<void> {
     const address = await kernel.start();
 
     base = `http://127.0.0.1:${String(address.port)}/v1/files`;
+}
+
+function rawContext(
+    headers: Readonly<Record<string, string>>,
+    body: AsyncIterable<Uint8Array>,
+): RequestContext {
+    return {
+        method: "POST",
+        url: new URL(base),
+        headers,
+        params: {},
+        query: new URLSearchParams(),
+        ip: "127.0.0.1",
+        routeName: "files.store",
+        version: "v1",
+        body,
+    };
 }
 
 function upload(
@@ -193,6 +211,118 @@ describe("save", () => {
     it("accepts a signature-checked file", async () => {
         await setup();
         expect((await upload(PDF, "application/pdf")).status).toBe(201);
+    });
+
+    it.each([
+        {
+            type: "image/jpeg",
+            extension: ".jpg",
+            body: Buffer.from([0xff, 0xd8, 0xff, 0x00]),
+        },
+        {
+            type: "image/gif",
+            extension: ".gif",
+            body: Buffer.from("GIF87a content"),
+        },
+        {
+            type: "image/gif",
+            extension: ".gif",
+            body: Buffer.from("GIF89a content"),
+        },
+        {
+            type: "image/webp",
+            extension: ".webp",
+            body: Buffer.concat([
+                Buffer.from("RIFF"),
+                Buffer.from([0x04, 0x00, 0x00, 0x00]),
+                Buffer.from("WEBP"),
+            ]),
+        },
+    ])("accepts a valid $type signature", async ({ type, extension, body }) => {
+        await setup({ allowedTypes: { [type]: extension } });
+
+        expect((await upload(body, type)).status).toBe(201);
+    });
+
+    it.each([
+        {
+            type: "image/jpeg",
+            extension: ".jpg",
+            body: Buffer.from([0xff, 0xd8]),
+        },
+        {
+            type: "image/jpeg",
+            extension: ".jpg",
+            body: Buffer.from([0xff, 0xd8, 0x00]),
+        },
+        {
+            type: "image/gif",
+            extension: ".gif",
+            body: Buffer.from("GIF99a content"),
+        },
+        {
+            type: "image/webp",
+            extension: ".webp",
+            body: Buffer.from("RIFF"),
+        },
+        {
+            type: "image/webp",
+            extension: ".webp",
+            body: Buffer.concat([
+                Buffer.from("NOPE"),
+                Buffer.alloc(4),
+                Buffer.from("WEBP"),
+            ]),
+        },
+        {
+            type: "image/webp",
+            extension: ".webp",
+            body: Buffer.concat([
+                Buffer.from("RIFF"),
+                Buffer.alloc(4),
+                Buffer.from("NOPE"),
+            ]),
+        },
+    ])("rejects an invalid $type signature", async ({ type, extension, body }) => {
+        await setup({ allowedTypes: { [type]: extension } });
+
+        expect((await upload(body, type)).status).toBe(415);
+        expect(await readdir(directory)).toEqual([]);
+    });
+
+    it("accepts a valid body when Content-Length is not numeric", async () => {
+        await setup();
+
+        const response = await uploads.save(rawContext(
+            {
+                "content-type": "text/plain",
+                "content-length": "unknown",
+            },
+            (async function* () {
+                yield Buffer.from("hello");
+            })(),
+        ));
+
+        expect(response.status).toBe(201);
+    });
+
+    it("returns 400 and removes partial files when the client disconnects", async () => {
+        await setup();
+        const interrupted = Object.assign(
+            new Error("client disconnected"),
+            { code: "ECONNRESET" },
+        );
+
+        const response = await uploads.save(rawContext(
+            { "content-type": "text/plain" },
+            (async function* () {
+                yield Buffer.from("partial");
+                throw interrupted;
+            })(),
+        ));
+
+        expect(response.status).toBe(400);
+        expect(await readdir(directory)).toEqual([]);
     });
 
     it("answers 413 from Content-Length without storing anything", async () => {

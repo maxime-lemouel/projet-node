@@ -10,17 +10,19 @@ import {
 import { config } from "./config.js";
 import { initializeApplicationSchema } from "./schema.js";
 import { registerApplicationRoutes } from "./routes.js";
+import { createRequestMetrics } from "./request-metrics.js";
 import { auth, database, store, uploads } from "./services.js";
 
 const http = createHttpMiddleware(config);
+const requestMetrics = createRequestMetrics();
 
-registerApplicationRoutes(Route, { auth, store, uploads });
+registerApplicationRoutes(Route, { auth, store, uploads, requestMetrics });
 
 export const kernel = createKernel({
     config,
     runChain,
     serialize,
-    middleware: http.middleware,
+    middleware: [requestMetrics.middleware, ...http.middleware],
     // Ouverture : la base d'abord (échec = pas de démarrage), puis le dépôt de fichiers.
     onBoot: async () => {
         await database.connect();

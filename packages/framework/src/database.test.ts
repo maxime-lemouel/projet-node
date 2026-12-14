@@ -1,4 +1,29 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const postgresMocks = vi.hoisted(() => {
+    const client = {
+        query: vi.fn(async () => ({ rows: [{ id: 2 }], rowCount: 1 })),
+        release: vi.fn(),
+    };
+    const pool = {
+        query: vi.fn(async () => ({ rows: [{ id: 1 }], rowCount: 1 })),
+        connect: vi.fn(async () => client),
+        end: vi.fn(async () => {}),
+        on: vi.fn(),
+    };
+
+    return {
+        Pool: vi.fn(function PoolMock() {
+            return pool;
+        }),
+        pool,
+        client,
+    };
+});
+
+vi.mock("pg", () => ({
+    default: { Pool: postgresMocks.Pool },
+}));
 
 import {
     createDatabase,
@@ -23,16 +48,65 @@ const dbConfig: DatabaseConfig = {
 
 const empty: QueryResultLike = { rows: [], rowCount: 0 };
 
+describe("PostgreSQL pool adapter", () => {
+    it("maps configuration and wraps pool and client operations", async () => {
+        const db = createDatabase(dbConfig);
+
+        await db.connect();
+        await expect(db.query("SELECT $1", [42])).resolves.toEqual({
+            rows: [{ id: 1 }],
+            rowCount: 1,
+        });
+        await db.transaction(async (transaction) => {
+            await transaction.query("UPDATE users SET id = $1", [42]);
+        });
+        await db.close();
+
+        expect(postgresMocks.Pool).toHaveBeenCalledWith({
+            host: dbConfig.host,
+            port: dbConfig.port,
+            database: dbConfig.database,
+            user: dbConfig.user,
+            password: dbConfig.password,
+            max: dbConfig.maxConnections,
+            idleTimeoutMillis: dbConfig.idleTimeoutMs,
+            connectionTimeoutMillis: dbConfig.connectionTimeoutMs,
+        });
+        expect(postgresMocks.pool.query).toHaveBeenNthCalledWith(
+            1,
+            "SELECT 1",
+            [],
+        );
+        expect(postgresMocks.pool.query).toHaveBeenNthCalledWith(
+            2,
+            "SELECT $1",
+            [42],
+        );
+        expect(postgresMocks.pool.connect).toHaveBeenCalledOnce();
+        expect(postgresMocks.client.query.mock.calls).toEqual([
+            ["BEGIN", []],
+            ["UPDATE users SET id = $1", [42]],
+            ["COMMIT", []],
+        ]);
+        expect(postgresMocks.client.release).toHaveBeenCalledWith(false);
+        expect(postgresMocks.pool.end).toHaveBeenCalledOnce();
+    });
+});
+
 interface FakePool extends PoolLike {
     readonly log: string[];
     readonly releases: boolean[];
+    readonly errorListeners: Array<(error: Error) => void>;
     ended: boolean;
     failOn: string | undefined;
+    failConnect: boolean;
+    failEnd: boolean;
 }
 
 function createFakePool(): FakePool {
     const log: string[] = [];
     const releases: boolean[] = [];
+    const errorListeners: Array<(error: Error) => void> = [];
     const run = (
         pool: { failOn: string | undefined },
         prefix: string,
@@ -46,20 +120,30 @@ function createFakePool(): FakePool {
     const pool: FakePool = {
         log,
         releases,
+        errorListeners,
         ended: false,
         failOn: undefined,
+        failConnect: false,
+        failEnd: false,
         query: (text) => run(pool, "pool:", text),
-        connect: () => Promise.resolve<ClientLike>({
-            query: (text) => run(pool, "client:", text),
-            release: (destroy) => {
-                releases.push(destroy === true);
-            },
-        }),
+        connect: () => pool.failConnect
+            ? Promise.reject(new Error("fail connect"))
+            : Promise.resolve<ClientLike>({
+                query: (text) => run(pool, "client:", text),
+                release: (destroy) => {
+                    releases.push(destroy === true);
+                },
+            }),
         end: () => {
             pool.ended = true;
-            return Promise.resolve();
+            return pool.failEnd
+                ? Promise.reject(new Error("fail end"))
+                : Promise.resolve();
         },
-        on: () => pool,
+        on: (_event, listener) => {
+            errorListeners.push(listener);
+            return pool;
+        },
     };
 
     return pool;
@@ -93,12 +177,49 @@ describe("Database", () => {
         const pool = createFakePool();
 
         pool.failOn = "SELECT 1";
+        pool.failEnd = true;
 
         const db = createDatabase(dbConfig, () => pool);
 
         await expect(db.connect()).rejects.toThrow("fail SELECT 1");
         expect(pool.ended).toBe(true);
         expect(db.isConnected).toBe(false);
+    });
+
+    it("logs errors emitted by the pool", async () => {
+        const pool = createFakePool();
+        const db = createDatabase(dbConfig, () => pool);
+        const error = new Error("idle client failed");
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        try {
+            await db.connect();
+            const listener = pool.errorListeners[0];
+
+            if (listener === undefined) {
+                throw new Error("Expected the pool error listener");
+            }
+
+            listener(error);
+            expect(log).toHaveBeenCalledWith(
+                "Database pool error: idle client failed",
+            );
+        } finally {
+            log.mockRestore();
+            await db.close();
+        }
+    });
+
+    it("clears the connected state even when closing the pool fails", async () => {
+        const pool = createFakePool();
+        const db = createDatabase(dbConfig, () => pool);
+
+        await db.connect();
+        pool.failEnd = true;
+
+        await expect(db.close()).rejects.toThrow("fail end");
+        expect(db.isConnected).toBe(false);
+        await expect(db.query("SELECT 1")).rejects.toThrow("not connected");
     });
 
     it("table() runs through the pool with bound values", async () => {
@@ -112,6 +233,34 @@ describe("Database", () => {
 });
 
 describe("transaction", () => {
+    it("propagates a client connection failure without releasing a client", async () => {
+        const pool = createFakePool();
+        const db = createDatabase(dbConfig, () => pool);
+
+        await db.connect();
+        pool.failConnect = true;
+
+        await expect(db.transaction(() => Promise.resolve()))
+            .rejects.toThrow("fail connect");
+        expect(pool.releases).toEqual([]);
+    });
+
+    it("rolls back when BEGIN fails", async () => {
+        const pool = createFakePool();
+        const db = createDatabase(dbConfig, () => pool);
+
+        await db.connect();
+        pool.failOn = "BEGIN";
+
+        await expect(db.transaction(() => Promise.resolve()))
+            .rejects.toThrow("fail BEGIN");
+        expect(pool.log.slice(1)).toEqual([
+            "client:BEGIN",
+            "client:ROLLBACK",
+        ]);
+        expect(pool.releases).toEqual([false]);
+    });
+
     it("commits on success and releases the client", async () => {
         const pool = createFakePool();
         const db = createDatabase(dbConfig, () => pool);
@@ -202,6 +351,27 @@ describe("transaction", () => {
             "client:RELEASE SAVEPOINT carnet_sp_1",
             "client:SAVEPOINT carnet_sp_2",
             "client:ROLLBACK TO SAVEPOINT carnet_sp_2",
+        ]);
+    });
+
+    it("rolls back a nested transaction when releasing its savepoint fails", async () => {
+        const pool = createFakePool();
+        const db = createDatabase(dbConfig, () => pool);
+
+        await db.connect();
+        pool.failOn = "RELEASE SAVEPOINT";
+
+        await db.transaction(async (trx) => {
+            await expect(trx.transaction(() => Promise.resolve()))
+                .rejects.toThrow("fail RELEASE SAVEPOINT");
+        });
+
+        expect(pool.log.slice(1)).toEqual([
+            "client:BEGIN",
+            "client:SAVEPOINT carnet_sp_1",
+            "client:RELEASE SAVEPOINT carnet_sp_1",
+            "client:ROLLBACK TO SAVEPOINT carnet_sp_1",
+            "client:COMMIT",
         ]);
     });
 });
